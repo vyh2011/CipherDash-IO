@@ -1,8 +1,8 @@
-let audioCtx: AudioContext | null = null;
+let audioCtx = null;
 
-function getAudioContext(): AudioContext | null {
+function getAudioContext() {
   if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
   if (!audioCtx) {
     try {
@@ -17,7 +17,7 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-export function playFeedbackTone(kind: 'correct' | 'phrase' | 'error' | 'finish', enabled: boolean): void {
+export function playFeedbackTone(kind, enabled) {
   if (!enabled) return;
   const ctx = getAudioContext();
   if (!ctx) return;

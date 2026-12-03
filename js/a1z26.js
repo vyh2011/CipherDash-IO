@@ -1,38 +1,9 @@
-export const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') as readonly string[];
+export const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
-export interface CipherLetterToken {
-  type: 'letter';
-  num: number;
-  letter: string;
-  wordIndex: number;
-  charIndex: number;
-}
+export const SPEEDRUN_PHRASE_COUNT = 5;
 
-export interface CipherWord {
-  wordIndex: number;
-  letters: CipherLetterToken[];
-  cipherText: string;
-  plainText: string;
-}
-
-export interface ProgressEvaluation {
-  normalizedInput: string;
-  target: string;
-  isExactMatch: boolean;
-  hasMismatch: boolean;
-  mismatchIndex: number | null;
-  matchedChars: number;
-  nextExpectedChar: string | null;
-}
-
-export interface AlphabetCoverage {
-  coveredCount: number;
-  covered: string[];
-  missing: string[];
-  isComplete: boolean;
-}
-
-export function letterToNumber(char: string): number | null {
+export function letterToNumber(char) {
+  if (typeof char !== 'string') return null;
   const upper = char.toUpperCase();
   if (upper.length !== 1) return null;
   const code = upper.charCodeAt(0);
@@ -40,20 +11,20 @@ export function letterToNumber(char: string): number | null {
   return code - 64;
 }
 
-export function numberToLetter(num: number): string | null {
+export function numberToLetter(num) {
   if (!Number.isInteger(num) || num < 1 || num > 26) return null;
   return String.fromCharCode(64 + num);
 }
 
-export function normalizePhraseText(raw: string): string {
-  return raw
+export function normalizePhraseText(raw) {
+  return String(raw ?? '')
     .toUpperCase()
     .replace(/[^A-Z\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function encodeA1Z26(phrase: string): string {
+export function encodeA1Z26(phrase) {
   const normalized = normalizePhraseText(phrase);
   if (!normalized) return '';
   return normalized
@@ -67,8 +38,8 @@ export function encodeA1Z26(phrase: string): string {
     .join('  /  ');
 }
 
-export function decodeA1Z26(cipher: string): string {
-  const trimmed = cipher.trim();
+export function decodeA1Z26(cipher) {
+  const trimmed = String(cipher ?? '').trim();
   if (!trimmed) return '';
   return trimmed
     .split('/')
@@ -85,13 +56,13 @@ export function decodeA1Z26(cipher: string): string {
     .join(' ');
 }
 
-export function parseCipherWords(phraseOrCipher: string, isCipher = false): CipherWord[] {
+export function parseCipherWords(phraseOrCipher, isCipher = false) {
   const plain = isCipher ? decodeA1Z26(phraseOrCipher) : normalizePhraseText(phraseOrCipher);
   if (!plain) return [];
   let charIndex = 0;
   return plain.split(' ').map((word, wordIndex) => {
-    const letters: CipherLetterToken[] = word.split('').map((letter) => {
-      const token: CipherLetterToken = {
+    const letters = word.split('').map((letter) => {
+      const token = {
         type: 'letter',
         num: letterToNumber(letter) ?? 1,
         letter,
@@ -101,7 +72,6 @@ export function parseCipherWords(phraseOrCipher: string, isCipher = false): Ciph
       charIndex += 1;
       return token;
     });
-    // Account for space between words in plain text indexing
     charIndex += 1;
     return {
       wordIndex,
@@ -112,19 +82,19 @@ export function parseCipherWords(phraseOrCipher: string, isCipher = false): Ciph
   });
 }
 
-export function sanitizeAnswerInput(raw: string): string {
-  return raw
+export function sanitizeAnswerInput(raw) {
+  return String(raw ?? '')
     .toUpperCase()
     .replace(/[^A-Z ]/g, '')
     .replace(/ {2,}/g, ' ')
     .replace(/^ /, '');
 }
 
-export function evaluateAnswerProgress(targetPlain: string, rawInput: string): ProgressEvaluation {
+export function evaluateAnswerProgress(targetPlain, rawInput) {
   const target = normalizePhraseText(targetPlain);
   const normalizedInput = sanitizeAnswerInput(rawInput);
 
-  let mismatchIndex: number | null = null;
+  let mismatchIndex = null;
   const compareLen = Math.min(normalizedInput.length, target.length);
   for (let i = 0; i < compareLen; i++) {
     if (normalizedInput[i] !== target[i]) {
@@ -152,11 +122,7 @@ export function evaluateAnswerProgress(targetPlain: string, rawInput: string): P
   };
 }
 
-export function applyDecodedKeyPress(
-  currentInput: string,
-  key: string,
-  targetPlain: string
-): string {
+export function applyDecodedKeyPress(currentInput, key, targetPlain) {
   if (key === 'Backspace') {
     return currentInput.slice(0, -1);
   }
@@ -179,22 +145,7 @@ export function applyDecodedKeyPress(
   return currentInput;
 }
 
-export interface ArcadeKeystrokeOutcome {
-  accepted: boolean;
-  nextMatchedInput: string;
-  expectedChar: string | null;
-  attemptedKey: string;
-  rejectedAtCharIndex: number | null;
-  isExactMatch: boolean;
-  reason?: 'wrong_letter' | 'need_space' | 'ignored';
-}
-
-export function evaluateArcadeKeystroke(
-  targetPlain: string,
-  matchedInput: string,
-  key: string,
-  options?: { autoSkipSpace?: boolean }
-): ArcadeKeystrokeOutcome {
+export function evaluateArcadeKeystroke(targetPlain, matchedInput, key, options = {}) {
   const target = normalizePhraseText(targetPlain);
   if (!target) {
     return {
@@ -264,7 +215,7 @@ export function evaluateArcadeKeystroke(
       };
     }
 
-    if (options?.autoSkipSpace && pos + 1 < target.length) {
+    if (options.autoSkipSpace && pos + 1 < target.length) {
       const nextWordChar = target[pos + 1];
       if (pressed === nextWordChar) {
         const next = matchedInput + ' ' + pressed;
@@ -322,8 +273,8 @@ export function evaluateArcadeKeystroke(
   };
 }
 
-export function getAlphabetCoverage(phrases: string[]): AlphabetCoverage {
-  const seen = new Set<string>();
+export function getAlphabetCoverage(phrases) {
+  const seen = new Set();
   for (const phrase of phrases) {
     const normalized = normalizePhraseText(phrase);
     for (const ch of normalized) {
@@ -342,13 +293,7 @@ export function getAlphabetCoverage(phrases: string[]): AlphabetCoverage {
   };
 }
 
-export const SPEEDRUN_PHRASE_COUNT = 5;
-
-export function validateSpeedrunPhrases(phrases: string[]): {
-  valid: boolean;
-  reason?: string;
-  missingLetters: string[];
-} {
+export function validateSpeedrunPhrases(phrases) {
   if (phrases.length !== SPEEDRUN_PHRASE_COUNT) {
     return {
       valid: false,
@@ -378,7 +323,7 @@ export function validateSpeedrunPhrases(phrases: string[]): {
   return { valid: true, missingLetters: [] };
 }
 
-export function formatStopwatch(elapsedMs: number): string {
+export function formatStopwatch(elapsedMs) {
   const clamped = Math.max(0, Math.floor(elapsedMs));
   const totalCentiseconds = Math.floor(clamped / 10);
   const centiseconds = totalCentiseconds % 100;
@@ -392,16 +337,9 @@ export function formatStopwatch(elapsedMs: number): string {
   return `${mm}:${ss}.${cc}`;
 }
 
-export type LetterPoolRange = 'all' | '1-13' | '14-26' | 'landmarks' | 'weakest';
-
-export function pickNextTrainingLetter(options: {
-  range: LetterPoolRange;
-  weakLetters?: string[];
-  previousLetter?: string | null;
-  rng?: () => number;
-}): string {
+export function pickNextTrainingLetter(options = {}) {
   const rng = options.rng ?? Math.random;
-  let pool: string[];
+  let pool;
 
   switch (options.range) {
     case '1-13':
@@ -411,7 +349,6 @@ export function pickNextTrainingLetter(options: {
       pool = ALPHABET.slice(13, 26);
       break;
     case 'landmarks':
-      // Classic cognitive anchors: A(1), E(5), J(10), M(13), O(15), T(20), Z(26)
       pool = ['A', 'E', 'J', 'M', 'O', 'T', 'Z'];
       break;
     case 'weakest':
