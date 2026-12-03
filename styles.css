@@ -159,6 +159,15 @@ h3,
   color: #ffffff;
   white-space: nowrap;
   flex-shrink: 0;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brand-btn:hover {
+  transform: translateY(-1px);
+}
+
+.brand-btn:active {
+  transform: scale(0.96);
 }
 
 .brand-btn:focus-visible,
@@ -172,6 +181,11 @@ h3,
   width: 1rem;
   height: 1rem;
   flex-shrink: 0;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brand-btn:hover .brand-emblem {
+  transform: rotate(-7deg) scale(1.08);
 }
 
 .header-nav {
@@ -183,6 +197,7 @@ h3,
 }
 
 .nav-link {
+  position: relative;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -192,11 +207,16 @@ h3,
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 150ms ease, border-color 150ms ease;
+  transition: color 150ms ease, border-color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-link:hover {
   color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.nav-link:active {
+  transform: translateY(1px);
 }
 
 .nav-link.is-active {
@@ -220,18 +240,19 @@ h3,
   font-weight: 700;
   color: #ffffff;
   box-shadow: 0 3px 0 var(--blue-800);
-  transition: background-color 150ms ease, transform 120ms ease, box-shadow 120ms ease;
+  transition: background-color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms ease;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .header-cta-btn:hover {
   background-color: var(--blue-500);
+  transform: translateY(-1px);
 }
 
 .header-cta-btn:active {
-  transform: translateY(1px);
-  box-shadow: 0 2px 0 var(--blue-800);
+  transform: translateY(2px) scale(0.97);
+  box-shadow: 0 1px 0 var(--blue-800);
 }
 
 .desktop-only {
@@ -248,6 +269,10 @@ h3,
   min-height: 0;
   overflow: hidden;
   padding: 0.625rem 0.75rem;
+}
+
+.app-main > * {
+  animation: cipher-stage-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Shared Game Card */
@@ -271,17 +296,29 @@ h3,
   font-weight: 700;
   color: var(--text-primary);
   box-shadow: 0 2px 0 var(--border-soft);
-  transition: border-color 150ms ease, transform 100ms ease, background-color 150ms ease;
+  transition: border-color 150ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
+.soft-btn svg,
+.primary-btn svg,
+.ai-key-pill-btn svg,
+.text-link-btn svg {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .soft-btn:hover:not(:disabled) {
   border-color: var(--blue-400);
+  transform: translateY(-1px);
+}
+
+.soft-btn:hover:not(:disabled) svg {
+  transform: scale(1.1) rotate(-6deg);
 }
 
 .soft-btn:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: translateY(2px) scale(0.97);
 }
 
 .soft-btn:disabled {
@@ -302,18 +339,23 @@ h3,
   font-weight: 700;
   color: #ffffff;
   box-shadow: 0 3px 0 var(--blue-800);
-  transition: background-color 150ms ease, transform 100ms ease, box-shadow 100ms ease;
+  transition: background-color 150ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 100ms ease;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .primary-btn:hover:not(:disabled) {
   background-color: var(--blue-500);
+  transform: translateY(-1px);
+}
+
+.primary-btn:hover:not(:disabled) svg {
+  transform: translateX(1px) scale(1.08);
 }
 
 .primary-btn:active:not(:disabled) {
-  transform: translateY(1px);
-  box-shadow: 0 2px 0 var(--blue-800);
+  transform: translateY(2px) scale(0.97);
+  box-shadow: 0 1px 0 var(--blue-800);
 }
 
 .primary-btn:disabled {
@@ -428,12 +470,21 @@ h3,
   box-shadow: 0 2px 0 var(--border-soft);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: border-color 150ms ease, color 150ms ease;
+  transition: border-color 150ms ease, color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ai-key-pill-btn:hover {
   border-color: var(--blue-400);
   color: var(--text-primary);
+  transform: translateY(-1px);
+}
+
+.ai-key-pill-btn:hover svg {
+  transform: rotate(12deg) scale(1.12);
+}
+
+.ai-key-pill-btn:active {
+  transform: translateY(1px) scale(0.97);
 }
 
 .ai-key-pill-btn.is-configured {
@@ -461,15 +512,16 @@ h3,
   box-shadow: 0 2px 0 var(--border-soft);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 100ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .difficulty-btn:hover:not(.is-active) {
   border-color: var(--blue-400);
+  transform: translateY(-1px);
 }
 
 .difficulty-btn:active {
-  transform: translateY(1px);
+  transform: translateY(1px) scale(0.97);
 }
 
 .difficulty-btn.is-active {
@@ -477,6 +529,7 @@ h3,
   background-color: var(--blue-600);
   color: #ffffff;
   box-shadow: 0 2px 0 var(--blue-800);
+  animation: cipher-pop-sm 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .aside-divider-block {
@@ -617,17 +670,22 @@ h3,
   padding: 0.375rem 0.625rem;
   font-size: 0.75rem;
   color: var(--text-secondary);
-  transition: border-color 150ms ease, background-color 150ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .setting-item:hover {
   border-color: var(--blue-300);
+  transform: translateX(2px);
 }
 
 .setting-item.is-checked {
   border-color: var(--blue-400);
   background-color: var(--bg-soft-blue);
   color: var(--text-primary);
+}
+
+.setting-item.is-checked .checkbox-input {
+  animation: cipher-pop-sm 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .setting-text {
@@ -951,10 +1009,17 @@ h3,
 
 /* Underline Board */
 .cipher-board-frame {
+  position: relative;
+  overflow: visible;
   border-radius: 1rem;
   border: 2px solid var(--border-card);
   background-color: var(--bg-soft);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.9);
+  transition: border-color 180ms ease;
+}
+
+.cipher-board-frame.is-board-solved {
+  border-color: var(--emerald-500);
 }
 
 .cipher-board-frame.size-single {
@@ -982,6 +1047,10 @@ h3,
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: center;
+}
+
+.cipher-board-words.animate-board-enter {
+  animation: cipher-board-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cipher-board-words.size-single {
@@ -1032,8 +1101,13 @@ h3,
   color: var(--blue-600);
 }
 
+.cipher-space-symbol:not(.hidden) {
+  animation: cipher-space-pop 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .cipher-space-symbol.is-error {
   color: var(--red-600);
+  animation: cipher-underline-reject 280ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
 
 .cipher-space-bar {
@@ -1041,6 +1115,10 @@ h3,
   width: 75%;
   border-radius: 9999px;
   background-color: var(--sky-400);
+}
+
+.cipher-space-bar:not(.hidden) {
+  animation: cipher-space-pop 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cipher-space-bar.is-error {
@@ -1145,6 +1223,7 @@ h3,
   height: 0.5rem;
   border-radius: 9999px;
   background-color: var(--sky-500);
+  animation: cipher-vowel-pulse 2.1s ease-in-out infinite;
 }
 
 .cipher-underline {
@@ -1152,7 +1231,7 @@ h3,
   border-radius: 9999px;
   height: 3px;
   background-color: var(--blue-300);
-  transition: background-color 150ms ease;
+  transition: background-color 150ms ease, transform 150ms ease;
 }
 
 .cipher-underline.is-thick {
@@ -1161,10 +1240,15 @@ h3,
 
 .cipher-underline.is-current {
   background-color: var(--blue-600);
+  animation: cipher-cursor-breathe 1.3s ease-in-out infinite;
 }
 
 .cipher-underline.is-matched {
   background-color: var(--emerald-500);
+}
+
+.cipher-underline.is-matched.animate-underline-pop {
+  animation: cipher-underline-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cipher-underline.is-rejected {
@@ -1178,7 +1262,7 @@ h3,
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: var(--text-medium);
-  transition: color 150ms ease;
+  transition: color 150ms ease, transform 150ms ease;
 }
 
 .cipher-number.size-single {
@@ -1203,6 +1287,7 @@ h3,
 
 .cipher-number.is-current {
   color: var(--blue-700);
+  animation: cipher-target-bob 1.2s ease-in-out infinite;
 }
 
 .cipher-number.is-matched {
@@ -1271,16 +1356,21 @@ h3,
   text-align: center;
   color: var(--text-primary);
   box-shadow: 0 2px 0 var(--border-soft);
-  transition: border-color 150ms ease, background-color 150ms ease, transform 100ms ease;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ref-tile:hover {
   border-color: var(--blue-400);
   background-color: #ffffff;
+  transform: translateY(-2px);
 }
 
 .ref-tile:active {
-  transform: translateY(1px);
+  transform: translateY(2px) scale(0.93);
+}
+
+.ref-tile.is-tapped {
+  animation: cipher-tile-tap 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ref-tile.is-landmark {
@@ -1308,6 +1398,7 @@ h3,
   background-color: var(--blue-600);
   color: #ffffff;
   box-shadow: 0 2px 0 var(--blue-800);
+  animation: cipher-tile-beacon 1s ease-in-out infinite;
 }
 
 .ref-tile-num {
@@ -1439,15 +1530,20 @@ h3,
   height: 0.375rem;
   border-radius: 9999px;
   background-color: var(--border-soft);
-  transition: background-color 150ms ease;
+  transition: background-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .progress-segment.is-done {
   background-color: var(--emerald-500);
 }
 
+.progress-segment.is-done.animate-segment-done {
+  animation: cipher-segment-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .progress-segment.is-current {
   background-color: var(--blue-600);
+  animation: cipher-bar-pulse 1.5s ease-in-out infinite;
 }
 
 .speedrun-idle-grid {
@@ -2010,10 +2106,11 @@ h3,
   font-weight: 700;
   color: var(--text-primary);
   box-shadow: 0 2px 0 var(--border-card);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease;
 }
 
 .keypad-key:active {
-  transform: translateY(1px);
+  transform: translateY(2px) scale(0.92);
   background-color: var(--border-soft);
   box-shadow: none;
 }
@@ -2030,6 +2127,7 @@ h3,
   background-color: #e0f2fe;
   color: var(--text-primary);
   box-shadow: 0 2px 0 var(--blue-300);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease;
 }
 
 .keypad-space {
@@ -2045,11 +2143,12 @@ h3,
   font-weight: 700;
   color: var(--blue-900);
   box-shadow: 0 2px 0 var(--blue-300);
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), background-color 90ms ease;
 }
 
 .keypad-backspace:active,
 .keypad-space:active {
-  transform: translateY(1px);
+  transform: translateY(2px) scale(0.96);
   box-shadow: none;
 }
 
@@ -2280,6 +2379,7 @@ h3,
 
 .leaderboard-table tbody tr {
   border-top: 1px solid var(--border-divider);
+  transition: background-color 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .leaderboard-table tbody tr:first-child {
@@ -2288,10 +2388,12 @@ h3,
 
 .leaderboard-table tbody tr:hover {
   background-color: var(--bg-soft);
+  transform: translateX(2px);
 }
 
 .leaderboard-table tbody tr.is-highlighted {
   background-color: var(--bg-soft-blue);
+  animation: cipher-pop-sm 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .leaderboard-table td.col-rank {
@@ -2347,6 +2449,7 @@ h3,
   justify-content: center;
   background-color: rgba(11, 37, 69, 0.5);
   padding: 0.75rem;
+  animation: cipher-fade-in 140ms ease;
 }
 
 .modal-panel {
@@ -2360,6 +2463,7 @@ h3,
   background-color: #ffffff;
   padding: 1rem;
   box-shadow: 0 20px 40px rgba(11, 37, 69, 0.24);
+  animation: cipher-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal-header {
@@ -2424,11 +2528,344 @@ h3,
   will-change: transform;
 }
 
+.animate-metric-bump {
+  display: inline-block;
+  animation: cipher-metric-bump 230ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-status-pop {
+  animation: cipher-pop-sm 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-status-shake {
+  animation: cipher-underline-reject 240ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.animate-countdown-pop {
+  animation: cipher-countdown-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-racer-hop {
+  animation: cipher-racer-hop 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.room-code-badge {
+  animation: cipher-pop-sm 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.room-player-card.is-ready {
+  animation: cipher-pop-sm 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.race-result-banner,
+.completed-stat-box,
+.splits-row {
+  animation: cipher-stage-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.completed-stat-box:nth-child(2) {
+  animation-delay: 35ms;
+}
+
+.completed-stat-box:nth-child(3) {
+  animation-delay: 70ms;
+}
+
+.splits-row:nth-child(2) {
+  animation-delay: 25ms;
+}
+
+.splits-row:nth-child(3) {
+  animation-delay: 50ms;
+}
+
+.splits-row:nth-child(4) {
+  animation-delay: 75ms;
+}
+
+.splits-row:nth-child(5) {
+  animation-delay: 100ms;
+}
+
+.cipher-slot.is-solved-wave .cipher-slot-letter {
+  animation: cipher-wave-hop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cipher-slot.wave-d1 .cipher-slot-letter { animation-delay: 22ms; }
+.cipher-slot.wave-d2 .cipher-slot-letter { animation-delay: 44ms; }
+.cipher-slot.wave-d3 .cipher-slot-letter { animation-delay: 66ms; }
+.cipher-slot.wave-d4 .cipher-slot-letter { animation-delay: 88ms; }
+.cipher-slot.wave-d5 .cipher-slot-letter { animation-delay: 110ms; }
+.cipher-slot.wave-d6 .cipher-slot-letter { animation-delay: 132ms; }
+.cipher-slot.wave-d7 .cipher-slot-letter { animation-delay: 154ms; }
+
+/* Lightweight Pure-CSS Burst Particles */
+.burst-anchor {
+  position: relative;
+}
+
+.board-burst-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 12;
+}
+
+.board-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background-color: var(--emerald-500);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.board-spark.is-blue { background-color: var(--blue-500); border-radius: 2px; }
+.board-spark.is-sky { background-color: var(--sky-400); }
+.board-spark.is-amber { background-color: var(--amber-500); border-radius: 2px; }
+.board-spark.is-emerald { background-color: var(--emerald-500); }
+
+.board-spark.spark-0 { animation: cipher-spark-0 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-1 { animation: cipher-spark-1 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-2 { animation: cipher-spark-2 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-3 { animation: cipher-spark-3 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-4 { animation: cipher-spark-4 470ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-5 { animation: cipher-spark-5 490ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-6 { animation: cipher-spark-6 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-7 { animation: cipher-spark-7 510ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-8 { animation: cipher-spark-8 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.board-spark.spark-9 { animation: cipher-spark-9 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
 }
+
+@keyframes cipher-stage-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-board-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-pop-sm {
+  0% {
+    transform: scale(0.93);
+  }
+  55% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cipher-metric-bump {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.24) translateY(-1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes cipher-countdown-pop {
+  0% {
+    opacity: 0.2;
+    transform: scale(1.42);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cipher-racer-hop {
+  0% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-4px) scale(1.03);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-wave-hop {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  45% {
+    transform: translateY(-6px) scale(1.1);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-underline-pop {
+  0% {
+    transform: scaleY(1) scaleX(1);
+  }
+  50% {
+    transform: scaleY(1.65) scaleX(1.05);
+  }
+  100% {
+    transform: scaleY(1) scaleX(1);
+  }
+}
+
+@keyframes cipher-cursor-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scaleX(0.9);
+  }
+}
+
+@keyframes cipher-target-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes cipher-space-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.7);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-1px) scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-vowel-pulse {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}
+
+@keyframes cipher-tile-tap {
+  0% {
+    transform: scale(0.9);
+  }
+  60% {
+    transform: scale(1.07) translateY(-1px);
+  }
+  100% {
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes cipher-tile-beacon {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.04);
+  }
+}
+
+@keyframes cipher-segment-pop {
+  0% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.65);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes cipher-bar-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes cipher-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cipher-modal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-spark-0 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-68px, -44px) rotate(120deg) scale(1); } }
+@keyframes cipher-spark-1 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(70px, -42px) rotate(-130deg) scale(1); } }
+@keyframes cipher-spark-2 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-38px, -58px) rotate(80deg) scale(0.9); } }
+@keyframes cipher-spark-3 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(40px, -56px) rotate(-90deg) scale(0.95); } }
+@keyframes cipher-spark-4 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-84px, 4px) rotate(140deg) scale(0.9); } }
+@keyframes cipher-spark-5 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(86px, 6px) rotate(-140deg) scale(0.9); } }
+@keyframes cipher-spark-6 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-54px, 38px) rotate(95deg) scale(0.85); } }
+@keyframes cipher-spark-7 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(56px, 36px) rotate(-95deg) scale(0.85); } }
+@keyframes cipher-spark-8 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-14px, -64px) rotate(60deg) scale(1.05); } }
+@keyframes cipher-spark-9 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(16px, 46px) rotate(-75deg) scale(0.9); } }
 
 @keyframes cipher-letter-fall {
   0% {
@@ -3085,6 +3522,9 @@ h3,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .board-burst-layer {
+    display: none;
+  }
   *,
   *::before,
   *::after {

@@ -192,7 +192,13 @@ test('1v1 raceClient helpers normalize room codes, sanitize handles, and validat
   assert.equal(validateRemoteRacePhrases([]), null);
   assert.equal(validateRemoteRacePhrases(phrases.slice(0, 4)), null);
   assert.equal(
-    validateRemoteRacePhrases([{ plain: 'CAT DOG' }, ...phrases.slice(1)]),
+    validateRemoteRacePhrases([
+      { plain: 'CAT DOG' },
+      { plain: 'BLUE SUN' },
+      { plain: 'RED HAT' },
+      { plain: 'GREEN FOX' },
+      { plain: 'BIG OWL' },
+    ]),
     null
   );
 });

@@ -4,7 +4,7 @@ import {
   formatStopwatch,
   parseCipherWords,
 } from './a1z26.js';
-import { createUnderlineBoard, renderMobileTouchKeypad } from './board.js';
+import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
 import { openGeminiKeyModal } from './geminiKeyModal.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
@@ -118,6 +118,10 @@ export function mountSpeedrunMode(
 
   let activeBoardCtrl = null;
   let previewBoardCtrl = null;
+  let lastProgressPhraseIdx = 0;
+  let lastOppCompleted = 0;
+  let lastSelfCompleted = 0;
+  let lastCelebratedRunKey = '';
 
   container.innerHTML = `
     <div class="speedrun-root">
@@ -425,17 +429,24 @@ export function mountSpeedrunMode(
     });
 
     if ((state.stage === 'READY' || state.stage === 'RUNNING') && state.session) {
+      const newlyDoneIdx = state.phraseIndex > lastProgressPhraseIdx ? state.phraseIndex - 1 : -1;
+      lastProgressPhraseIdx = state.phraseIndex;
       el.bars.classList.remove('hidden');
       el.bars.innerHTML = state.session.phrases
         .map(
           (_, idx) => `
           <div class="progress-segment ${
-            idx < state.phraseIndex ? 'is-done' : idx === state.phraseIndex ? 'is-current' : ''
+            idx < state.phraseIndex
+              ? `is-done${idx === newlyDoneIdx ? ' animate-segment-done' : ''}`
+              : idx === state.phraseIndex
+                ? 'is-current'
+                : ''
           }"></div>
         `
         )
         .join('');
     } else {
+      lastProgressPhraseIdx = 0;
       el.bars.classList.add('hidden');
       el.bars.innerHTML = '';
     }
@@ -462,6 +473,8 @@ export function mountSpeedrunMode(
     const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
     const mySnap = getMyProgressSnapshot();
     const myPct = mySnap.totalChars > 0 ? Math.round((mySnap.matchedChars / mySnap.totalChars) * 100) : 0;
+    const selfHopped = mySnap.completedPhrases > lastSelfCompleted;
+    lastSelfCompleted = mySnap.completedPhrases;
 
     const opp = state.room.opponent;
     const oppTotal = opp?.totalChars || mySnap.totalChars || 1;
@@ -470,6 +483,9 @@ export function mountSpeedrunMode(
         ? 100
         : Math.min(100, Math.round((opp.matchedChars / oppTotal) * 100))
       : 0;
+    const oppDoneCount = opp?.completedPhrases ?? 0;
+    const oppHopped = oppDoneCount > lastOppCompleted;
+    lastOppCompleted = oppDoneCount;
     const oppStatus = !opp
       ? 'No opponent'
       : opp.finishedMs !== null
@@ -479,7 +495,7 @@ export function mountSpeedrunMode(
           : `Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, opp.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} · ${oppPct}%`;
 
     banner.innerHTML = `
-      <div class="race-racer-pill is-self">
+      <div class="race-racer-pill is-self ${selfHopped ? 'animate-racer-hop' : ''}">
         <div class="race-racer-top">
           <span class="race-racer-name">${escapeHtml(myName)} (You)</span>
           <span class="race-racer-stat tabular-nums">Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, state.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} · ${myPct}%</span>
@@ -488,7 +504,7 @@ export function mountSpeedrunMode(
           <div class="race-mini-fill is-self" style="width:${myPct}%;"></div>
         </div>
       </div>
-      <div class="race-racer-pill is-opponent ${opp && !opp.connected ? 'is-offline' : ''}">
+      <div class="race-racer-pill is-opponent ${opp && !opp.connected ? 'is-offline' : ''} ${oppHopped ? 'animate-racer-hop' : ''}">
         <div class="race-racer-top">
           <span class="race-racer-name">${escapeHtml(opp?.name ?? 'Opponent')}</span>
           <span class="race-racer-stat tabular-nums">${escapeHtml(oppStatus)}</span>
@@ -577,6 +593,13 @@ export function mountSpeedrunMode(
         </div>
       </div>
     `;
+      if (outcome === 'win') {
+        const winKey = `win:${state.room.raceId || state.session?.runId || ''}`;
+        if (lastCelebratedRunKey !== winKey) {
+          lastCelebratedRunKey = winKey;
+          spawnSparkBurst(vsSlot.querySelector('.race-result-banner') || vsSlot, 10);
+        }
+      }
   }
 
   function updateActiveBoard() {
@@ -601,12 +624,12 @@ export function mountSpeedrunMode(
     if (liveStatusEl) {
       if (state.rejection?.reason === 'need_space') {
         liveStatusEl.innerHTML =
-          '<span style="color:#DC2626;">Word finished — press Spacebar before the next word!</span>';
+          '<span class="animate-status-shake" style="display:inline-block;color:#DC2626;">Word finished — press Spacebar before the next word!</span>';
       } else if (state.rejection) {
-        liveStatusEl.innerHTML = `<span style="color:#DC2626;">Rejected ${escapeHtml(state.rejection.letter)} — keep typing!</span>`;
+        liveStatusEl.innerHTML = `<span class="animate-status-shake" style="display:inline-block;color:#DC2626;">Rejected ${escapeHtml(state.rejection.letter)} — keep typing!</span>`;
       } else if (nextExpected === ' ') {
         liveStatusEl.innerHTML =
-          '<span style="color:#1D4ED8;">Word complete · Press Spacebar for next word</span>';
+          '<span class="animate-status-pop" style="display:inline-block;color:#1D4ED8;">Word complete · Press Spacebar for next word</span>';
       } else {
         liveStatusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${
           state.stage === 'READY'
@@ -929,7 +952,7 @@ export function mountSpeedrunMode(
       const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
       el.body.innerHTML = `
         <div class="loading-box">
-          <div class="countdown-num font-mono tabular-nums" data-testid="race-countdown-value">
+          <div class="countdown-num font-mono tabular-nums animate-countdown-pop" data-testid="race-countdown-value">
             ${state.room.countdownSeconds}
           </div>
           <p class="loading-title">${escapeHtml(myName)} vs ${escapeHtml(oppName)}</p>
@@ -1094,6 +1117,12 @@ export function mountSpeedrunMode(
 
       if (isRoom) {
         updateCompletedRaceBanner();
+      } else {
+        const soloKey = `solo:${state.session.runId || state.elapsedMs}`;
+        if (lastCelebratedRunKey !== soloKey) {
+          lastCelebratedRunKey = soloKey;
+          spawnSparkBurst(el.body.querySelector('.completed-title'), 10);
+        }
       }
 
       el.body.querySelector('[data-sr-play-again]')?.addEventListener('click', () => {
@@ -1149,6 +1178,10 @@ export function mountSpeedrunMode(
     clearRejection();
     timerStart = null;
     lastPhraseStart = null;
+    lastProgressPhraseIdx = 0;
+    lastOppCompleted = 0;
+    lastSelfCompleted = 0;
+    lastCelebratedRunKey = '';
     state.phraseIndex = 0;
     state.matchedInput = '';
     state.elapsedMs = 0;
@@ -1209,7 +1242,12 @@ export function mountSpeedrunMode(
           state.room.countdownSeconds = nextSec;
           playFeedbackTone('correct', true);
           const numEl = el.body.querySelector('[data-testid="race-countdown-value"]');
-          if (numEl) numEl.textContent = String(nextSec);
+          if (numEl) {
+            numEl.textContent = String(nextSec);
+            numEl.classList.remove('animate-countdown-pop');
+            void numEl.offsetWidth;
+            numEl.classList.add('animate-countdown-pop');
+          }
           renderHeaderAndBars();
         }
       }
@@ -1705,6 +1743,7 @@ export function mountSpeedrunMode(
           state.matchedInput = '';
           renderHeaderAndBars();
           updateActiveBoard();
+          spawnSparkBurst(el.body.querySelector('[data-sr-board-mount]'), 8);
           publishLiveProgress(true);
         } else {
           stopTimerLoop();

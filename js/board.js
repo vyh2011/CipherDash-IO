@@ -3,6 +3,28 @@ import { ICONS } from './icons.js';
 
 const VOWELS = new Set(['A', 'E', 'I', 'O', 'U']);
 const LANDMARK_LETTERS = new Set(['A', 'E', 'J', 'M', 'O', 'T', 'Z']);
+const SPARK_COLORS = ['is-emerald', 'is-sky', 'is-blue', 'is-amber'];
+
+export function spawnSparkBurst(hostEl, count = 10) {
+  if (!hostEl || typeof document === 'undefined') return;
+  hostEl.classList.add('burst-anchor');
+  const layer = document.createElement('div');
+  layer.className = 'board-burst-layer';
+  layer.setAttribute('aria-hidden', 'true');
+
+  const safeCount = Math.max(1, Math.min(10, count));
+  for (let i = 0; i < safeCount; i++) {
+    const spark = document.createElement('span');
+    const colorClass = SPARK_COLORS[i % SPARK_COLORS.length];
+    spark.className = `board-spark spark-${i} ${colorClass}`;
+    layer.appendChild(spark);
+  }
+
+  hostEl.appendChild(layer);
+  window.setTimeout(() => {
+    layer.remove();
+  }, 540);
+}
 
 function attachAntiCopyGuards(el) {
   el.setAttribute('draggable', 'false');
@@ -44,6 +66,7 @@ export function createUnderlineBoard(container, config = {}) {
   let slotRecords = [];
   let spaceRecords = [];
   let currentWordsKey = '';
+  let lastCelebratedKey = '';
 
   function setWords(parsedWords, state) {
     const wordsKey = parsedWords.map((w) => w.plainText).join(' ');
@@ -53,9 +76,15 @@ export function createUnderlineBoard(container, config = {}) {
     }
 
     currentWordsKey = wordsKey;
+    lastCelebratedKey = '';
     wordsRoot.innerHTML = '';
     slotRecords = [];
     spaceRecords = [];
+    frame.classList.remove('is-board-solved');
+
+    wordsRoot.classList.remove('animate-board-enter');
+    void wordsRoot.offsetWidth;
+    wordsRoot.classList.add('animate-board-enter');
 
     parsedWords.forEach((word, wIdx) => {
       const wordGroup = document.createElement('div');
@@ -135,7 +164,10 @@ export function createUnderlineBoard(container, config = {}) {
     showActiveCursor = true,
     showVowelCues = false,
     nextIsSpace = false,
+    isSolved = false,
   } = {}) {
+    frame.classList.toggle('is-board-solved', Boolean(isSolved));
+
     spaceRecords.forEach(({ spaceCharIndex, symbolSpan, spaceBar }) => {
       const isSpaceNextHere = nextIsSpace && matchedCount === spaceCharIndex;
       const isSpaceErrorHere = isSpaceNextHere && rejection?.reason === 'need_space';
@@ -179,6 +211,9 @@ export function createUnderlineBoard(container, config = {}) {
             span.className = `cipher-slot-letter is-matched animate-cipher-fall ${sizeClass}`;
             span.textContent = tok.letter;
             letterBoxEl.appendChild(span);
+            underlineEl.classList.remove('animate-underline-pop');
+            void underlineEl.offsetWidth;
+            underlineEl.classList.add('animate-underline-pop');
             rec.renderedMode = 'matched';
           }
         } else if (showVowelCues && VOWELS.has(tok.letter)) {
@@ -200,11 +235,24 @@ export function createUnderlineBoard(container, config = {}) {
       underlineEl.classList.toggle('is-rejected', isRejectedHere);
       underlineEl.classList.toggle('is-matched', !isRejectedHere && isMatched);
       underlineEl.classList.toggle('is-current', !isRejectedHere && !isMatched && isCurrentTarget);
+      if (!isMatched) underlineEl.classList.remove('animate-underline-pop');
 
       numEl.classList.toggle('is-rejected', isRejectedHere);
       numEl.classList.toggle('is-matched', !isRejectedHere && isMatched);
       numEl.classList.toggle('is-current', !isRejectedHere && !isMatched && isCurrentTarget);
     });
+
+    if (isSolved && currentWordsKey && lastCelebratedKey !== currentWordsKey) {
+      lastCelebratedKey = currentWordsKey;
+      slotRecords.forEach((rec, idx) => {
+        const waveClass = `wave-d${idx % 8}`;
+        rec.slotEl.classList.add('is-solved-wave', waveClass);
+        window.setTimeout(() => {
+          rec.slotEl.classList.remove('is-solved-wave', waveClass);
+        }, 520);
+      });
+      spawnSparkBurst(frame, isSingle ? 8 : 10);
+    }
   }
 
   return { setWords, update };
@@ -244,6 +292,10 @@ export function renderAlphabetReferenceBar(
       `;
       btn.addEventListener('click', (e) => {
         if (e.detail > 0) btn.blur();
+        btn.classList.remove('is-tapped');
+        void btn.offsetWidth;
+        btn.classList.add('is-tapped');
+        window.setTimeout(() => btn.classList.remove('is-tapped'), 190);
         onSelectLetter?.(letter);
       });
       grid.appendChild(btn);

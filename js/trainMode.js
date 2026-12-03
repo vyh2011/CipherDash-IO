@@ -130,6 +130,8 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
 
   let singleBoardCtrl = null;
   let phraseBoardCtrl = null;
+  let lastHudSolved = 0;
+  let lastHudStreak = 0;
 
   container.innerHTML = `
     <div class="train-root">
@@ -577,15 +579,19 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       state.difficulty === 'letters'
         ? 'Single Letter'
         : `${state.difficulty.charAt(0).toUpperCase() + state.difficulty.slice(1)} · ${state.wordCount}w`;
+    const solvedBumped = state.solvedCount > lastHudSolved;
+    const streakBumped = state.streak > lastHudStreak;
+    lastHudSolved = state.solvedCount;
+    lastHudStreak = state.streak;
 
     el.hudMetrics.innerHTML = `
       <span class="hud-mode-label">${modeTitle}</span>
       <span aria-hidden="true">·</span>
-      <span class="hud-metric tabular-nums">Solved ${state.solvedCount}</span>
+      <span class="hud-metric tabular-nums ${solvedBumped ? 'animate-metric-bump' : ''}">Solved ${state.solvedCount}</span>
       <span aria-hidden="true" class="desktop-only">·</span>
       <span class="hud-metric tabular-nums desktop-only">Acc ${accuracyPct}%</span>
       <span aria-hidden="true">·</span>
-      <span class="hud-metric tabular-nums">Streak ${state.streak}</span>
+      <span class="hud-metric tabular-nums ${streakBumped ? 'animate-metric-bump' : ''}">Streak ${state.streak}</span>
       ${
         state.settings.showDrillTimer
           ? `<span aria-hidden="true">·</span><span class="hud-timer tabular-nums" data-hud-drill-timer>${formatDrillTimer(state.drillElapsedMs)}</span>`
@@ -621,6 +627,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       rejection: state.rejection,
       showActiveCursor: state.settings.showActiveCursor,
       showVowelCues: state.settings.showVowelCues,
+      isSolved: state.singleLetterMatched,
     });
 
     const num = letterToNumber(state.currentLetter) ?? 1;
@@ -634,7 +641,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
 
     if (state.singleLetterMatched) {
       el.singleStatus.innerHTML = `
-        <div class="status-text is-success">
+        <div class="status-text is-success animate-status-pop">
           <span>Correct! ${num} = ${state.currentLetter}</span>
           ${
             !state.settings.autoAdvance
@@ -648,7 +655,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         advanceLetter();
       });
     } else if (state.rejection) {
-      el.singleStatus.innerHTML = `<p class="status-text is-error">Rejected ${state.rejection.letter} — try another letter!</p>`;
+      el.singleStatus.innerHTML = `<p class="status-text is-error animate-status-shake">Rejected ${state.rejection.letter} — try another letter!</p>`;
     } else if (state.lastWrongTyped) {
       el.singleStatus.innerHTML = `<p class="status-text is-error-soft">Not ${state.lastWrongTyped} — try matching ${num}</p>`;
     } else {
@@ -771,12 +778,13 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       showActiveCursor: state.settings.showActiveCursor,
       showVowelCues: state.settings.showVowelCues,
       nextIsSpace: nextChar === ' ',
+      isSolved: state.phraseSolvedBanner,
     });
 
     const statusEl = el.phraseStage.querySelector('[data-phrase-status]');
     if (state.phraseSolvedBanner) {
       statusEl.innerHTML = `
-        <div class="status-text is-success" style="font-size:inherit;">
+        <div class="status-text is-success animate-status-pop" style="font-size:inherit;">
           <span>Solved: ${currentPhrase.plain}</span>
           ${
             !state.settings.autoAdvance
@@ -791,12 +799,12 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       });
     } else if (state.rejection?.reason === 'need_space') {
       statusEl.innerHTML =
-        '<span class="status-text is-error" style="font-size:inherit;">Word finished — press Spacebar before the next word!</span>';
+        '<span class="status-text is-error animate-status-shake" style="font-size:inherit;">Word finished — press Spacebar before the next word!</span>';
     } else if (state.rejection) {
-      statusEl.innerHTML = `<span class="status-text is-error" style="font-size:inherit;">Rejected ${state.rejection.letter} — try another letter!</span>`;
+      statusEl.innerHTML = `<span class="status-text is-error animate-status-shake" style="font-size:inherit;">Rejected ${state.rejection.letter} — try another letter!</span>`;
     } else if (nextChar === ' ') {
       statusEl.innerHTML =
-        '<span class="status-text is-info" style="font-size:inherit;">Word complete · Press Spacebar for next word</span>';
+        '<span class="status-text is-info animate-status-pop" style="font-size:inherit;">Word complete · Press Spacebar for next word</span>';
     } else {
       const hintSuffix = state.revealedCount > 0 ? ` · Hints ${state.revealedCount}` : '';
       statusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">Matched ${state.phraseMatchedInput.length} / ${currentPhrase.plain.length}${hintSuffix}</span>`;
@@ -913,7 +921,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         clearAdvanceTimer();
         advanceTimer = window.setTimeout(() => {
           if (!destroyed) advanceLetter(state.letterRange, state.currentLetter);
-        }, 260);
+        }, 320);
       }
     } else {
       state.streak = 0;
@@ -977,7 +985,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
             clearAdvanceTimer();
             advanceTimer = window.setTimeout(() => {
               if (!destroyed) advancePhrase();
-            }, 380);
+            }, 430);
           }
         } else {
           playFeedbackTone('correct', !state.isMuted);
