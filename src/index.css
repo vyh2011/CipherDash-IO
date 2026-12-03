@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #EAF3FF;
+    color: #0B2545;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@layer utilities {
+  .cipher-unselectable {
+    user-select: none;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .game-canvas-bg {
+    background-color: #EAF3FF;
+    background-image: radial-gradient(#BFDBFE 1.15px, transparent 1.15px);
+    background-size: 22px 22px;
+  }
+
+  .animate-cipher-fall {
+    animation: cipher-letter-fall 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    will-change: transform, opacity;
+  }
+
+  .animate-cipher-reject {
+    animation: cipher-letter-reject 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+    will-change: transform, opacity;
+  }
+
+  .animate-underline-reject {
+    animation: cipher-underline-reject 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+    will-change: transform;
+  }
+}
+
+@keyframes cipher-letter-fall {
+  0% {
+    opacity: 0;
+    transform: translateY(-22px) scale(1.24);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(2px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cipher-letter-reject {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px) scale(1.08);
+  }
+  22% {
+    opacity: 1;
+    transform: translateY(1px) scaleX(1.16) scaleY(0.84);
+  }
+  42% {
+    opacity: 1;
+    transform: translateX(-6px) rotate(-8deg) scale(1);
+  }
+  62% {
+    opacity: 1;
+    transform: translateX(6px) rotate(8deg) scale(1);
+  }
+  82% {
+    opacity: 0.9;
+    transform: translateY(-10px) rotate(-6deg) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) rotate(12deg) scale(0.75);
+  }
+}
+
+@keyframes cipher-underline-reject {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
