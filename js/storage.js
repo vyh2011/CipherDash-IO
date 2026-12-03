@@ -1,7 +1,6 @@
 export const STATS_STORAGE_KEY = 'cipher26_train_letter_stats_v1';
 export const PLAYER_NAME_KEY = 'cipher26_player_name_v1';
 export const LEADERBOARD_STORAGE_KEY = 'cipherdash_leaderboard_v1';
-export const GEMINI_KEY_STORAGE_KEY = 'cipherdash_gemini_api_key_v1';
 
 export function loadLetterStats() {
   try {
@@ -40,27 +39,6 @@ export function savePlayerName(name) {
       localStorage.removeItem(PLAYER_NAME_KEY);
     } else {
       localStorage.setItem(PLAYER_NAME_KEY, name);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-export function loadGeminiApiKey() {
-  try {
-    return (localStorage.getItem(GEMINI_KEY_STORAGE_KEY) ?? '').trim();
-  } catch {
-    return '';
-  }
-}
-
-export function saveGeminiApiKey(key) {
-  try {
-    const trimmed = String(key ?? '').trim();
-    if (!trimmed) {
-      localStorage.removeItem(GEMINI_KEY_STORAGE_KEY);
-    } else {
-      localStorage.setItem(GEMINI_KEY_STORAGE_KEY, trimmed);
     }
   } catch {
     // Ignore storage errors

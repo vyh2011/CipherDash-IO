@@ -6,14 +6,9 @@ import {
   pickNextTrainingLetter,
 } from './a1z26.js';
 import { createUnderlineBoard, renderAlphabetReferenceBar } from './board.js';
-import { openGeminiKeyModal } from './geminiKeyModal.js';
 import { ICONS } from './icons.js';
 import { playFeedbackTone } from './sound.js';
-import {
-  loadGeminiApiKey,
-  loadLetterStats,
-  saveLetterStats,
-} from './storage.js';
+import { loadLetterStats, saveLetterStats } from './storage.js';
 import { generateTrainBatch } from './wordGenerator.js';
 
 function isEditableTextTarget(target) {
@@ -119,7 +114,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     totalAttempts: 0,
     correctAttempts: 0,
     letterStats: loadLetterStats(),
-    geminiKey: loadGeminiApiKey(),
   };
 
   let rejectionTimer = null;
@@ -142,10 +136,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
               <div class="section-heading-row">
                 <h2 class="section-kicker">Difficulty</h2>
                 <div class="aside-header-actions">
-                  <button type="button" class="ai-key-pill-btn" data-ai-key-btn title="Optional personal Gemini API key">
-                    ${ICONS.sparkles()}
-                    <span data-ai-key-label>AI Key</span>
-                  </button>
                   <button type="button" class="mobile-settings-btn" data-mobile-settings-open>
                     ${ICONS.sliders()}
                     <span data-mobile-settings-count>Settings (1)</span>
@@ -235,8 +225,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
   `;
 
   const el = {
-    aiKeyBtn: container.querySelector('[data-ai-key-btn]'),
-    aiKeyLabel: container.querySelector('[data-ai-key-label]'),
     mobileSettingsOpenBtn: container.querySelector('[data-mobile-settings-open]'),
     mobileSettingsCount: container.querySelector('[data-mobile-settings-count]'),
     desktopSettingsCount: container.querySelector('[data-desktop-settings-count]'),
@@ -375,12 +363,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     );
   }
 
-  function renderAiKeyBadge() {
-    const hasKey = Boolean(state.geminiKey);
-    el.aiKeyBtn.classList.toggle('is-configured', hasKey);
-    el.aiKeyLabel.textContent = hasKey ? 'AI On' : 'AI Key';
-  }
-
   function renderSettingsControls(targetEl, compact = false) {
     targetEl.innerHTML = TRAIN_SETTING_ITEMS.map((item) => {
       const checked = state.settings[item.key];
@@ -513,7 +495,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     const weakLetters = getWeakLetters();
     el.weakReviewBar.classList.toggle('hidden', weakLetters.length === 0);
     el.weakReviewLetters.textContent = weakLetters.join(', ');
-    renderAiKeyBadge();
   }
 
   function renderMobileSettingsModal() {
@@ -856,8 +837,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         wordCount: targetWordCount,
         difficulty: targetDifficulty,
         focusLetters: useWeakFocus ? getWeakLetters() : [],
-        apiKey: state.geminiKey,
-        signal: controller.signal,
       });
 
       if (destroyed || fetchAbort !== controller) return;
@@ -1085,19 +1064,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     renderMobileSettingsModal();
   });
 
-  el.aiKeyBtn.addEventListener('click', (e) => {
-    if (e.detail > 0) el.aiKeyBtn.blur();
-    openGeminiKeyModal({
-      onUpdated: (nextKey) => {
-        state.geminiKey = nextKey;
-        renderAiKeyBadge();
-        if (state.difficulty !== 'letters') {
-          void fetchPhraseBatch(state.difficulty, state.wordCount, state.focusWeakLetters);
-        }
-      },
-    });
-  });
-
   el.muteBtn.addEventListener('click', (e) => {
     if (e.detail > 0) el.muteBtn.blur();
     state.isMuted = !state.isMuted;
@@ -1120,7 +1086,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
   });
 
   function onKeyDown(e) {
-    if (document.querySelector('[data-gemini-backdrop]')) return;
     if (state.mobileSettingsOpen) {
       if (e.key === 'Escape') {
         state.mobileSettingsOpen = false;

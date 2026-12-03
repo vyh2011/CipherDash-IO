@@ -12,22 +12,6 @@ import {
   getWordsForDifficulty,
 } from './dictionary.js';
 
-const GEMINI_ESM_CDN = 'https://esm.run/@google/genai';
-const FAST_MODEL = 'gemini-3.1-flash-lite';
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
-
-let cachedGenAiPromise = null;
-
-function loadGenAiSdk() {
-  if (!cachedGenAiPromise) {
-    cachedGenAiPromise = import(GEMINI_ESM_CDN).catch((err) => {
-      cachedGenAiPromise = null;
-      throw err;
-    });
-  }
-  return cachedGenAiPromise;
-}
-
 function makeId(prefix = 'phrase') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -327,100 +311,11 @@ export function synthesizeSpeedrunPhrases(rng = Math.random) {
   return repairOrSynthesizeSpeedrunPhrases([], rng);
 }
 
-function isTransientGeminiError(err) {
-  const msg = err instanceof Error ? err.message : String(err);
-  const name = err instanceof Error ? err.name : '';
-  return (
-    name === 'AbortError' ||
-    name === 'TimeoutError' ||
-    msg.includes('503') ||
-    msg.includes('UNAVAILABLE') ||
-    msg.includes('429') ||
-    msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('aborted') ||
-    msg.includes('fetch failed')
-  );
-}
-
-async function generateGeminiPhraseList({ apiKey, prompt, systemInstruction, signal }) {
-  const { GoogleGenAI, ThinkingLevel, Type } = await loadGenAiSdk();
-  const ai = new GoogleGenAI({ apiKey });
-
-  const candidates = [
-    { model: PRIMARY_MODEL, thinkingLevel: ThinkingLevel?.LOW ?? 'LOW', timeoutMs: 9000 },
-    { model: FAST_MODEL, thinkingLevel: ThinkingLevel?.MINIMAL ?? 'MINIMAL', timeoutMs: 7000 },
-  ];
-
-  let lastErr;
-  for (const candidate of candidates) {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), candidate.timeoutMs);
-    const onOuterAbort = () => controller.abort();
-    if (signal) {
-      if (signal.aborted) {
-        window.clearTimeout(timer);
-        throw new DOMException('Aborted', 'AbortError');
-      }
-      signal.addEventListener('abort', onOuterAbort, { once: true });
-    }
-
-    try {
-      const response = await ai.models.generateContent({
-        model: candidate.model,
-        contents: prompt,
-        config: {
-          abortSignal: controller.signal,
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: candidate.thinkingLevel },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                plain: {
-                  type: Type.STRING,
-                  description:
-                    'Unrelated, family-friendly uppercase English dictionary words separated by single spaces, A-Z letters only.',
-                },
-              },
-              required: ['plain'],
-            },
-          },
-        },
-      });
-
-      const jsonText = (response.text ?? '[]').trim();
-      const parsed = JSON.parse(jsonText);
-      if (!Array.isArray(parsed)) {
-        throw new Error('Unexpected response structure from Gemini.');
-      }
-      return {
-        model: candidate.model,
-        items: parsed.filter((item) => item && typeof item.plain === 'string'),
-      };
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      lastErr = err;
-      if (!isTransientGeminiError(err)) {
-        throw err;
-      }
-    } finally {
-      window.clearTimeout(timer);
-      signal?.removeEventListener('abort', onOuterAbort);
-    }
-  }
-
-  throw lastErr;
-}
-
 export async function generateTrainBatch({
   count = 5,
   wordCount = 2,
   difficulty = 'beginner',
   focusLetters = [],
-  apiKey = '',
-  signal,
 } = {}) {
   const safeCount = Math.min(10, Math.max(1, Number(count) || 5));
   const safeWordCount = Math.min(6, Math.max(1, Number(wordCount) || 2));
@@ -428,71 +323,6 @@ export async function generateTrainBatch({
     .map((l) => String(l).toUpperCase().replace(/[^A-Z]/g, ''))
     .filter((l) => l.length === 1)
     .slice(0, 8);
-
-  if (apiKey) {
-    try {
-      const difficultyGuide =
-        difficulty === 'beginner'
-          ? 'Use simple, common 3 to 4 letter everyday English dictionary words.'
-          : difficulty === 'intermediate'
-            ? 'Use common 5 to 6 letter English dictionary words.'
-            : 'Use longer 6 to 9 letter English dictionary words including letters like J, K, Q, V, X, Z.';
-
-      const focusClause =
-        cleanFocus.length > 0
-          ? ` Prioritize words containing these practice letters: ${cleanFocus.join(', ')}.`
-          : '';
-
-      const systemInstruction =
-        'You generate unrelated, family-friendly English dictionary word drills. ' +
-        'Words inside the same item must be unrelated so players cannot guess by context. ' +
-        'Every item in plain must use ONLY uppercase A-Z dictionary words separated by single spaces.';
-
-      const prompt =
-        `Generate ${safeCount} distinct sets of unrelated English dictionary words. ` +
-        `${difficultyGuide}${focusClause} ` +
-        `Each item must contain exactly ${safeWordCount} distinct unrelated word${safeWordCount === 1 ? '' : 's'}. ` +
-        `Seed salt: ${makeId('seed')}.`;
-
-      const { items: rawItems, model } = await generateGeminiPhraseList({
-        apiKey,
-        prompt,
-        systemInstruction,
-        signal,
-      });
-
-      const exactMatches = [];
-      const seen = new Set();
-      for (const raw of rawItems) {
-        const item = buildPhraseItem(raw.plain, 'train');
-        if (!item || item.wordCount !== safeWordCount) continue;
-        if (!isDictionaryVerifiedPhrase(item.plain)) continue;
-        const words = item.plain.split(' ');
-        if (new Set(words).size !== words.length) continue;
-        if (seen.has(item.plain)) continue;
-        seen.add(item.plain);
-        exactMatches.push(item);
-      }
-
-      if (exactMatches.length >= safeCount) {
-        return { phrases: exactMatches.slice(0, safeCount), model };
-      }
-
-      const topUp = synthesizeTrainPhrases({
-        count: safeCount - exactMatches.length,
-        wordCount: safeWordCount,
-        difficulty,
-        focusLetters: cleanFocus,
-      }).filter((item) => !seen.has(item.plain));
-
-      return {
-        phrases: [...exactMatches, ...topUp].slice(0, safeCount),
-        model: exactMatches.length > 0 ? model : 'dictionary',
-      };
-    } catch (err) {
-      if (err?.name === 'AbortError' && signal?.aborted) throw err;
-    }
-  }
 
   return {
     phrases: synthesizeTrainPhrases({
@@ -505,67 +335,12 @@ export async function generateTrainBatch({
   };
 }
 
-export async function generateSpeedrunSession({ apiKey = '', signal } = {}) {
-  let selected = [];
-  let modelUsed = 'dictionary';
-
-  if (apiKey) {
-    try {
-      const systemInstruction =
-        'You generate competitive A1Z26 speedrun sets using unrelated, family-friendly English dictionary words. ' +
-        'Use ONLY uppercase English dictionary words separated by single spaces in plain text.';
-
-      const prompt =
-        `Generate 7 sets of unrelated, appropriate English dictionary words for a ${SPEEDRUN_PHRASE_COUNT}-item speedrun. ` +
-        `Strict rules:\n` +
-        `1. Each item must have 2 to 4 unrelated real English dictionary words.\n` +
-        `2. Avoid predictable pairs or phrases so players cannot guess by context.\n` +
-        `3. Across the first ${SPEEDRUN_PHRASE_COUNT} items, include EVERY letter A through Z.\n` +
-        `Random seed: ${makeId('srseed')}.`;
-
-      const { items: rawItems, model } = await generateGeminiPhraseList({
-        apiKey,
-        prompt,
-        systemInstruction,
-        signal,
-      });
-      modelUsed = model;
-
-      const validPool = [];
-      const seen = new Set();
-      for (const raw of rawItems) {
-        const item = buildPhraseItem(raw.plain, 'sr');
-        if (!item || item.wordCount < 2 || item.wordCount > 4) continue;
-        if (!isDictionaryVerifiedPhrase(item.plain)) continue;
-        const words = item.plain.split(' ');
-        if (new Set(words).size !== words.length) continue;
-        if (seen.has(item.plain)) continue;
-        seen.add(item.plain);
-        validPool.push(item);
-      }
-
-      const directCheck = validateSpeedrunPhrases(
-        validPool.slice(0, SPEEDRUN_PHRASE_COUNT).map((p) => p.plain)
-      );
-      if (directCheck.valid) {
-        selected = validPool.slice(0, SPEEDRUN_PHRASE_COUNT);
-      } else {
-        selected = repairOrSynthesizeSpeedrunPhrases(validPool);
-        if (validPool.length === 0) modelUsed = 'dictionary';
-      }
-    } catch (err) {
-      if (err?.name === 'AbortError' && signal?.aborted) throw err;
-      selected = synthesizeSpeedrunPhrases();
-      modelUsed = 'dictionary';
-    }
-  } else {
-    selected = synthesizeSpeedrunPhrases();
-  }
+export async function generateSpeedrunSession() {
+  let selected = synthesizeSpeedrunPhrases();
 
   const finalValidation = validateSpeedrunPhrases(selected.map((p) => p.plain));
   if (!finalValidation.valid) {
     selected = synthesizeSpeedrunPhrases();
-    modelUsed = 'dictionary';
   }
 
   const finalCoverage = getAlphabetCoverage(selected.map((p) => p.plain));
@@ -576,20 +351,6 @@ export async function generateSpeedrunSession({ apiKey = '', signal } = {}) {
     phrases: selected,
     coveredLetters: finalCoverage.covered,
     totalLetters,
-    model: modelUsed,
+    model: 'dictionary',
   };
-}
-
-export async function verifyGeminiApiKey(apiKey) {
-  const trimmed = String(apiKey ?? '').trim();
-  if (!trimmed) {
-    throw new Error('Enter an API key first.');
-  }
-  const { GoogleGenAI } = await loadGenAiSdk();
-  const ai = new GoogleGenAI({ apiKey: trimmed });
-  const response = await ai.models.generateContent({
-    model: FAST_MODEL,
-    contents: 'Reply with OK',
-  });
-  return Boolean(response && typeof response.text === 'string');
 }

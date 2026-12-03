@@ -303,7 +303,7 @@ h3,
 
 .soft-btn svg,
 .primary-btn svg,
-.ai-key-pill-btn svg,
+.race-launch-btn svg,
 .text-link-btn svg {
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -454,43 +454,6 @@ h3,
   box-shadow: 0 2px 0 var(--border-soft);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.ai-key-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  border-radius: 0.75rem;
-  border: 2px solid var(--border-soft);
-  background-color: var(--bg-soft);
-  padding: 0.125rem 0.5rem;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-  box-shadow: 0 2px 0 var(--border-soft);
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: border-color 150ms ease, color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.ai-key-pill-btn:hover {
-  border-color: var(--blue-400);
-  color: var(--text-primary);
-  transform: translateY(-1px);
-}
-
-.ai-key-pill-btn:hover svg {
-  transform: rotate(12deg) scale(1.12);
-}
-
-.ai-key-pill-btn:active {
-  transform: translateY(1px) scale(0.97);
-}
-
-.ai-key-pill-btn.is-configured {
-  border-color: var(--sky-400);
-  background-color: #e0f2fe;
-  color: var(--blue-700);
 }
 
 .difficulty-grid {
@@ -1602,11 +1565,59 @@ h3,
 }
 
 .idle-actions {
-  margin-top: 0.875rem;
-  display: flex;
-  flex-wrap: wrap;
+  margin-top: 1rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.idle-action-btn {
+  min-height: 2.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.race-launch-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 0.75rem;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  border: 2px solid var(--blue-400);
+  background-color: #e0f2fe;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--blue-900);
+  box-shadow: 0 3px 0 var(--blue-300);
+  transition: background-color 150ms ease, border-color 150ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 100ms ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.race-launch-btn:hover:not(:disabled) {
+  border-color: var(--blue-600);
+  background-color: #dbeafe;
+  transform: translateY(-1px);
+}
+
+.race-launch-btn:hover:not(:disabled) svg {
+  transform: scale(1.1) rotate(-4deg);
+}
+
+.race-launch-btn:active:not(:disabled),
+.race-launch-btn.is-open {
+  transform: translateY(2px) scale(0.98);
+  box-shadow: 0 1px 0 var(--blue-300);
+  border-color: var(--blue-600);
+  background-color: #dbeafe;
+}
+
+.race-launch-btn:focus-visible,
+.race-modal-tab-btn:focus-visible,
+.race-modal-close-btn:focus-visible {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
 }
 
 .idle-preview-card {
@@ -1617,81 +1628,272 @@ h3,
   padding: 0.75rem;
 }
 
-.race-entry-box {
-  margin-top: 0.75rem;
-  border-radius: 0.875rem;
-  border: 2px solid var(--border-card);
-  background-color: var(--bg-soft);
-  padding: 0.625rem 0.75rem;
-}
-
-.race-entry-header {
-  display: flex;
-  flex-wrap: wrap;
+/* Large Screen-Covering 1v1 Live Race Modal */
+.race-modal-backdrop {
+  z-index: 60;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.375rem;
-  margin-bottom: 0.5rem;
+  justify-content: center;
+  background-color: rgba(11, 37, 69, 0.64);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  padding: clamp(0.75rem, 2.5vw, 2rem);
 }
 
-.race-entry-title {
+.race-modal-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(62rem, 96vw);
+  min-height: min(35rem, 88dvh);
+  max-height: 94dvh;
+  border-radius: 1.25rem;
+  border: 2px solid var(--border-card);
+  background-color: #ffffff;
+  padding: clamp(1rem, 2.5vw, 2rem);
+  box-shadow: 0 28px 64px rgba(11, 37, 69, 0.34);
+  animation: cipher-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.race-modal-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.875rem;
+  border-bottom: 2px solid var(--border-divider);
+  padding-bottom: 0.875rem;
+}
+
+.race-modal-heading-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.race-modal-icon-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  border-radius: 0.875rem;
+  border: 2px solid var(--blue-300);
+  background-color: var(--bg-soft-blue);
+  color: var(--blue-600);
+}
+
+.race-modal-icon-badge svg {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+.race-modal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2.2vw, 1.625rem);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.race-modal-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.race-modal-close-btn {
+  padding: 0.5rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.race-modal-tabs {
+  margin-top: 1rem;
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  border-radius: 0.875rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft);
+  padding: 0.3125rem;
+}
+
+.race-modal-tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
+  justify-content: center;
+  min-height: 2.75rem;
+  border-radius: 0.625rem;
+  border: 2px solid transparent;
+  background: transparent;
+  padding: 0.5rem 1rem;
   font-family: var(--font-display);
-  font-size: 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.race-modal-tab-btn:hover:not(.is-active) {
+  color: var(--text-primary);
+  background-color: rgba(255, 255, 255, 0.7);
+}
+
+.race-modal-tab-btn:active {
+  transform: scale(0.98);
+}
+
+.race-modal-tab-btn.is-active {
+  border-color: var(--blue-300);
+  background-color: #ffffff;
+  color: var(--blue-700);
+  box-shadow: 0 2px 0 var(--border-soft);
+}
+
+.race-modal-error {
+  margin-top: 0.75rem;
+  flex-shrink: 0;
+  border-radius: 0.75rem;
+  border: 2px solid var(--red-300);
+  background-color: var(--red-50);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--red-800);
+}
+
+.race-modal-body {
+  margin-top: 1rem;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.race-modal-pane {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.animate-tab-panel {
+  animation: cipher-tab-panel-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.race-modal-pane-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.race-modal-pane-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
   font-weight: 800;
   color: var(--text-primary);
 }
 
-.race-entry-hint {
-  font-size: 0.6875rem;
-  font-weight: 600;
+.race-modal-pane-desc {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
   color: var(--text-secondary);
 }
 
-.race-entry-controls {
+.race-modal-highlights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+}
+
+.race-modal-highlight-item {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  gap: 0.1875rem;
+  border-radius: 0.875rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft);
+  padding: 0.75rem 0.875rem;
+}
+
+.race-modal-highlight-label {
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.race-modal-highlight-sub {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.race-modal-form-card {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  border-radius: 1rem;
+  border: 2px solid var(--border-card);
+  background-color: var(--bg-soft);
+  padding: clamp(0.875rem, 2vw, 1.25rem);
+}
+
+.race-modal-fields-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+}
+
+.race-modal-field {
+  display: flex;
+  flex-direction: column;
   gap: 0.375rem;
 }
 
-.race-name-input {
-  flex: 1 1 8rem;
-  min-width: 7rem;
-}
-
-.race-create-btn {
-  border-color: var(--blue-400);
-  background-color: #e0f2fe;
-  color: var(--blue-800);
-  padding: 0.375rem 0.75rem;
-}
-
-.race-create-btn:hover:not(:disabled) {
-  border-color: var(--blue-600);
-  background-color: #dbeafe;
-}
-
-.race-join-form {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  flex-shrink: 0;
-}
-
-.race-code-input {
-  width: 5.5rem;
-  flex: 0 0 auto;
-  text-align: center;
+.race-modal-field-label {
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
   font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: var(--text-primary);
 }
 
-.race-join-btn {
-  padding: 0.375rem 0.75rem;
+.race-modal-input {
+  width: 100%;
+  min-height: 2.875rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.race-modal-code-input {
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.race-modal-cta-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.race-modal-primary-btn {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.75rem 1.5rem;
+  font-size: 0.9375rem;
 }
 
 /* 1v1 Live Room Lobby & Countdown */
@@ -2856,6 +3058,17 @@ h3,
   }
 }
 
+@keyframes cipher-tab-panel-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes cipher-spark-0 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-68px, -44px) rotate(120deg) scale(1); } }
 @keyframes cipher-spark-1 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(70px, -42px) rotate(-130deg) scale(1); } }
 @keyframes cipher-spark-2 { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(-38px, -58px) rotate(80deg) scale(0.9); } }
@@ -3297,6 +3510,31 @@ h3,
   .idle-preview-card {
     display: block;
     padding: 1rem;
+  }
+
+  .idle-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .idle-action-btn {
+    padding: 0.625rem 1.25rem;
+    font-size: 0.875rem;
+  }
+
+  .race-modal-highlights {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .race-modal-fields-grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+
+  .race-modal-primary-btn {
+    width: auto;
+    min-width: 14rem;
   }
 
   .room-roster-grid {

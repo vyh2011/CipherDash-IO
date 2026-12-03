@@ -5,7 +5,6 @@ import {
   parseCipherWords,
 } from './a1z26.js';
 import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
-import { openGeminiKeyModal } from './geminiKeyModal.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
 import {
@@ -18,7 +17,6 @@ import {
 } from './raceClient.js';
 import { playFeedbackTone } from './sound.js';
 import {
-  loadGeminiApiKey,
   loadPlayerName,
   saveLeaderboardScore,
   savePlayerName,
@@ -91,10 +89,11 @@ export function mountSpeedrunMode(
     rejectionSeq: 0,
     playerName: loadPlayerName(),
     joinCodeInput: cleanInitialRoom,
+    raceModalOpen: false,
+    raceModalTab: cleanInitialRoom.length >= 4 ? 'join' : 'create',
     saveError: null,
     savedRank: null,
     savedEntryId: null,
-    geminiKey: loadGeminiApiKey(),
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, opponent, hostAlert }
   };
 
@@ -240,10 +239,7 @@ export function mountSpeedrunMode(
     const controller = new AbortController();
     preloadAbort = controller;
 
-    preloadPromise = generateSpeedrunSession({
-      apiKey: state.geminiKey,
-      signal: controller.signal,
-    })
+    preloadPromise = generateSpeedrunSession()
       .then((data) => {
         if (destroyed || !data?.phrases || data.phrases.length !== SPEEDRUN_PHRASE_COUNT) {
           return null;
@@ -661,6 +657,256 @@ export function mountSpeedrunMode(
     }
   }
 
+  function closeRaceEntryModal({ restoreFocus = false } = {}) {
+    if (!state.raceModalOpen) return;
+    state.raceModalOpen = false;
+    renderRaceEntryModal();
+    const trigger = el.body.querySelector('[data-sr-live-race-btn]');
+    if (trigger) {
+      trigger.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) trigger.focus();
+    }
+  }
+
+  function renderRaceEntryModal() {
+    const modalRoot = document.getElementById('modal-root');
+    if (!modalRoot) return;
+
+    if (!state.raceModalOpen || state.stage !== 'IDLE') {
+      if (modalRoot.querySelector('[data-sr-race-modal-backdrop]')) {
+        modalRoot.innerHTML = '';
+      }
+      return;
+    }
+
+    const activeTab = state.raceModalTab === 'join' ? 'join' : 'create';
+    const isCreate = activeTab === 'create';
+
+    modalRoot.innerHTML = `
+      <div
+        id="sr-live-race-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sr-race-modal-title"
+        class="modal-backdrop race-modal-backdrop"
+        data-sr-race-modal-backdrop
+      >
+        <div class="race-modal-panel" data-sr-race-modal-panel>
+          <div class="race-modal-header">
+            <div class="race-modal-heading-group">
+              <div class="race-modal-icon-badge" aria-hidden="true">
+                ${ICONS.users()}
+              </div>
+              <div>
+                <h2 id="sr-race-modal-title" class="race-modal-title">1v1 Live Race</h2>
+                <p class="race-modal-subtitle">
+                  Race another player head-to-head on the exact same 5 A–Z phrases using a room code.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="soft-btn race-modal-close-btn"
+              aria-label="Close 1v1 Live Race dialog"
+              data-sr-race-modal-close
+            >
+              ${ICONS.x()}
+              <span>Close</span>
+            </button>
+          </div>
+
+          <div role="tablist" aria-label="1v1 Room Mode" class="race-modal-tabs">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${isCreate ? 'true' : 'false'}"
+              class="race-modal-tab-btn ${isCreate ? 'is-active' : ''}"
+              data-sr-race-tab="create"
+            >
+              Create Room
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${!isCreate ? 'true' : 'false'}"
+              class="race-modal-tab-btn ${!isCreate ? 'is-active' : ''}"
+              data-sr-race-tab="join"
+            >
+              Join Room
+            </button>
+          </div>
+
+          ${
+            state.roomError
+              ? `<div class="race-modal-error animate-status-shake" role="alert">${escapeHtml(state.roomError)}</div>`
+              : ''
+          }
+
+          <div class="race-modal-body" data-sr-race-tab-panel>
+            ${
+              isCreate
+                ? `
+                  <div class="race-modal-pane animate-tab-panel" role="tabpanel" aria-label="Create Room">
+                    <div class="race-modal-pane-copy">
+                      <h3 class="race-modal-pane-title">Host a Private 1v1 Race Room</h3>
+                      <p class="race-modal-pane-desc">
+                        Generate an instant 6-character room code and shareable link. Once your challenger joins the lobby, start the synchronized 3-second countdown.
+                      </p>
+                    </div>
+
+                    <div class="race-modal-highlights">
+                      <div class="race-modal-highlight-item">
+                        <span class="race-modal-highlight-label">Shared 5-Phrase Seed</span>
+                        <span class="race-modal-highlight-sub">Both racers solve the exact same 26-letter A–Z sequence</span>
+                      </div>
+                      <div class="race-modal-highlight-item">
+                        <span class="race-modal-highlight-label">Live Progress Track</span>
+                        <span class="race-modal-highlight-sub">Watch your opponent advance word by word in real time</span>
+                      </div>
+                      <div class="race-modal-highlight-item">
+                        <span class="race-modal-highlight-label">Instant Rematch</span>
+                        <span class="race-modal-highlight-sub">Compare finish times and launch fresh sets immediately</span>
+                      </div>
+                    </div>
+
+                    <div class="race-modal-form-card">
+                      <label for="sr-modal-name-create" class="race-modal-field-label">Your Racer Name</label>
+                      <input
+                        id="sr-modal-name-create"
+                        type="text"
+                        maxlength="24"
+                        value="${escapeHtml(state.playerName)}"
+                        placeholder="Enter your racer name (optional)"
+                        class="text-input race-modal-input"
+                        data-sr-race-name
+                      />
+                      <div class="race-modal-cta-row">
+                        <button type="button" class="primary-btn race-modal-primary-btn" data-sr-create-room>
+                          ${ICONS.users()}
+                          <span>Create Live Room</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                `
+                : `
+                  <form class="race-modal-pane animate-tab-panel" role="tabpanel" aria-label="Join Room" data-sr-join-form>
+                    <div class="race-modal-pane-copy">
+                      <h3 class="race-modal-pane-title">Join a Friend&rsquo;s Room Code</h3>
+                      <p class="race-modal-pane-desc">
+                        Enter the 4–6 character room code shared by the host to connect to their live lobby and prepare for the countdown.
+                      </p>
+                    </div>
+
+                    <div class="race-modal-form-card">
+                      <div class="race-modal-fields-grid">
+                        <div class="race-modal-field">
+                          <label for="sr-modal-name-join" class="race-modal-field-label">Your Racer Name</label>
+                          <input
+                            id="sr-modal-name-join"
+                            type="text"
+                            maxlength="24"
+                            value="${escapeHtml(state.playerName)}"
+                            placeholder="Enter your racer name (optional)"
+                            class="text-input race-modal-input"
+                            data-sr-race-name
+                          />
+                        </div>
+                        <div class="race-modal-field">
+                          <label for="sr-modal-code-join" class="race-modal-field-label">Room Code</label>
+                          <input
+                            id="sr-modal-code-join"
+                            type="text"
+                            maxlength="6"
+                            value="${escapeHtml(state.joinCodeInput)}"
+                            placeholder="AB12CD"
+                            autocomplete="off"
+                            spellcheck="false"
+                            class="text-input race-modal-input race-modal-code-input font-mono"
+                            data-sr-join-code
+                          />
+                        </div>
+                      </div>
+                      <div class="race-modal-cta-row">
+                        <button type="submit" class="primary-btn race-modal-primary-btn" data-sr-join-submit>
+                          ${ICONS.play()}
+                          <span>Join Live Room</span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                `
+            }
+          </div>
+        </div>
+      </div>
+    `;
+
+    const backdrop = modalRoot.querySelector('[data-sr-race-modal-backdrop]');
+    const panel = modalRoot.querySelector('[data-sr-race-modal-panel]');
+    backdrop?.addEventListener('click', (e) => {
+      if (panel && !panel.contains(e.target)) {
+        closeRaceEntryModal({ restoreFocus: true });
+      }
+    });
+
+    modalRoot.querySelector('[data-sr-race-modal-close]')?.addEventListener('click', () => {
+      closeRaceEntryModal({ restoreFocus: true });
+    });
+
+    modalRoot.querySelectorAll('[data-sr-race-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', (e) => {
+        if (e.detail > 0) tabBtn.blur();
+        const nextTab = tabBtn.dataset.srRaceTab === 'join' ? 'join' : 'create';
+        if (nextTab === state.raceModalTab) return;
+        state.raceModalTab = nextTab;
+        state.roomError = null;
+        renderRaceEntryModal();
+      });
+    });
+
+    const raceNameInput = modalRoot.querySelector('[data-sr-race-name]');
+    raceNameInput?.addEventListener('input', (e) => {
+      state.playerName = e.target.value;
+    });
+    raceNameInput?.addEventListener('blur', () => {
+      if (state.playerName.trim()) {
+        savePlayerName(state.playerName.trim());
+      }
+    });
+
+    const joinCodeInput = modalRoot.querySelector('[data-sr-join-code]');
+    joinCodeInput?.addEventListener('input', (e) => {
+      const clean = normalizeRoomCode(e.target.value);
+      state.joinCodeInput = clean;
+      if (e.target.value !== clean) e.target.value = clean;
+    });
+
+    modalRoot.querySelector('[data-sr-create-room]')?.addEventListener('click', (e) => {
+      if (e.detail > 0) e.currentTarget.blur();
+      void createRaceRoom();
+    });
+
+    modalRoot.querySelector('[data-sr-join-form]')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = normalizeRoomCode(state.joinCodeInput);
+      if (code.length < 4) {
+        state.roomError = 'Enter a valid 4–6 character room code.';
+        renderRaceEntryModal();
+        modalRoot.querySelector('[data-sr-join-code]')?.focus();
+        return;
+      }
+      void joinRaceRoom(code);
+    });
+
+    if (isCreate) {
+      raceNameInput?.focus();
+    } else {
+      joinCodeInput?.focus();
+    }
+  }
+
   function renderStageBody() {
     renderHeaderAndBars();
     renderLeaderboardSection();
@@ -681,50 +927,21 @@ export function mountSpeedrunMode(
                 : ''
             }
             <div class="idle-actions">
-              <button type="button" class="primary-btn" data-sr-start>
+              <button type="button" class="primary-btn idle-action-btn" data-sr-start>
                 ${ICONS.play()}
-                <span>Generate &amp; Ready Run</span>
+                <span>Solo Speedrun</span>
               </button>
-              <button type="button" class="ai-key-pill-btn ${state.geminiKey ? 'is-configured' : ''}" data-sr-ai-key>
-                ${ICONS.sparkles()}
-                <span>${state.geminiKey ? 'AI Phrases On' : 'Optional AI Key'}</span>
+              <button
+                type="button"
+                class="race-launch-btn idle-action-btn ${state.raceModalOpen ? 'is-open' : ''}"
+                data-sr-live-race-btn
+                aria-haspopup="dialog"
+                aria-expanded="${state.raceModalOpen ? 'true' : 'false'}"
+                aria-controls="sr-live-race-dialog"
+              >
+                ${ICONS.users()}
+                <span>1v1 Live Race</span>
               </button>
-            </div>
-
-            <div class="race-entry-box">
-              <div class="race-entry-header">
-                <span class="race-entry-title">
-                  ${ICONS.users()}
-                  <span>1v1 Live Race (Room Code)</span>
-                </span>
-                <span class="race-entry-hint">Same 5 phrases · Live progress</span>
-              </div>
-              <div class="race-entry-controls">
-                <input
-                  type="text"
-                  maxlength="24"
-                  value="${escapeHtml(state.playerName)}"
-                  placeholder="Your racer name"
-                  aria-label="Your racer name"
-                  class="text-input race-name-input"
-                  data-sr-race-name
-                />
-                <button type="button" class="soft-btn race-create-btn" data-sr-create-room>
-                  Create Room
-                </button>
-                <form class="race-join-form" data-sr-join-form>
-                  <input
-                    type="text"
-                    maxlength="6"
-                    value="${escapeHtml(state.joinCodeInput)}"
-                    placeholder="ROOM"
-                    aria-label="Join room code"
-                    class="text-input race-code-input font-mono"
-                    data-sr-join-code
-                  />
-                  <button type="submit" class="soft-btn race-join-btn">Join</button>
-                </form>
-              </div>
             </div>
           </div>
 
@@ -750,57 +967,25 @@ export function mountSpeedrunMode(
 
       el.body.querySelector('[data-sr-start]').addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
+        state.raceModalOpen = false;
+        renderRaceEntryModal();
         void generateSpeedrun();
       });
 
-      el.body.querySelector('[data-sr-ai-key]').addEventListener('click', (e) => {
+      const liveRaceBtn = el.body.querySelector('[data-sr-live-race-btn]');
+      liveRaceBtn?.addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
-        openGeminiKeyModal({
-          onUpdated: (nextKey) => {
-            state.geminiKey = nextKey;
-            preloadedSession = null;
-            preloadPromise = null;
-            preloadAbort?.abort();
-            void startBackgroundPreload();
-            renderStageBody();
-          },
-        });
+        state.raceModalOpen = !state.raceModalOpen;
+        liveRaceBtn.classList.toggle('is-open', state.raceModalOpen);
+        liveRaceBtn.setAttribute('aria-expanded', state.raceModalOpen ? 'true' : 'false');
+        renderRaceEntryModal();
       });
 
-      const raceNameInput = el.body.querySelector('[data-sr-race-name]');
-      raceNameInput?.addEventListener('input', (e) => {
-        state.playerName = e.target.value;
-      });
-      raceNameInput?.addEventListener('blur', () => {
-        if (state.playerName.trim()) {
-          savePlayerName(state.playerName.trim());
-        }
-      });
-
-      const joinCodeInput = el.body.querySelector('[data-sr-join-code]');
-      joinCodeInput?.addEventListener('input', (e) => {
-        const clean = normalizeRoomCode(e.target.value);
-        state.joinCodeInput = clean;
-        if (e.target.value !== clean) e.target.value = clean;
-      });
-
-      el.body.querySelector('[data-sr-create-room]')?.addEventListener('click', (e) => {
-        if (e.detail > 0) e.currentTarget.blur();
-        void createRaceRoom();
-      });
-
-      el.body.querySelector('[data-sr-join-form]')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const code = normalizeRoomCode(state.joinCodeInput);
-        if (code.length < 4) {
-          state.roomError = 'Enter a valid 4–6 character room code.';
-          renderStageBody();
-          return;
-        }
-        void joinRaceRoom(code);
-      });
+      renderRaceEntryModal();
       return;
     }
+
+    renderRaceEntryModal();
 
     if (state.stage === 'LOADING') {
       activeBoardCtrl = null;
@@ -1268,7 +1453,7 @@ export function mountSpeedrunMode(
 
   async function startHostRematch() {
     if (!state.room || state.room.role !== 'host' || !raceConn) return;
-    const nextSession = await generateSpeedrunSession({ apiKey: state.geminiKey });
+    const nextSession = await generateSpeedrunSession();
     if (destroyed || !state.room || !raceConn) return;
     state.session = nextSession;
     resetRunMetrics();
@@ -1497,6 +1682,7 @@ export function mountSpeedrunMode(
       opponent: null,
       hostAlert: null,
     };
+    state.raceModalOpen = false;
     setStage('ROOM_CONNECTING');
     renderStageBody();
 
@@ -1510,7 +1696,7 @@ export function mountSpeedrunMode(
               preloadedSession = null;
               return s;
             })
-          : generateSpeedrunSession({ apiKey: state.geminiKey, signal: controller.signal }),
+          : generateSpeedrunSession(),
         connectRaceRoom({
           roomCode: code,
           role: 'host',
@@ -1573,6 +1759,7 @@ export function mountSpeedrunMode(
       opponent: null,
       hostAlert: null,
     };
+    state.raceModalOpen = false;
     state.session = null;
     setStage('ROOM_CONNECTING');
     renderStageBody();
@@ -1670,10 +1857,7 @@ export function mountSpeedrunMode(
         if (data) preloadedSession = null;
       }
       if (!data) {
-        data = await generateSpeedrunSession({
-          apiKey: state.geminiKey,
-          signal: controller.signal,
-        });
+        data = await generateSpeedrunSession();
       }
       if (destroyed || fetchAbort !== controller) return;
       if (!data?.phrases || data.phrases.length !== SPEEDRUN_PHRASE_COUNT) {
@@ -1783,7 +1967,13 @@ export function mountSpeedrunMode(
   }
 
   function onKeyDown(e) {
-    if (document.querySelector('[data-gemini-backdrop]')) return;
+    if (state.raceModalOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeRaceEntryModal({ restoreFocus: true });
+      }
+      return;
+    }
     if (state.stage !== 'READY' && state.stage !== 'RUNNING') return;
     if (!state.session) return;
     if (isEditableTextTarget(e.target)) return;
@@ -1820,6 +2010,8 @@ export function mountSpeedrunMode(
     },
     destroy: () => {
       destroyed = true;
+      state.raceModalOpen = false;
+      renderRaceEntryModal();
       onActiveChange?.(false);
       window.removeEventListener('keydown', onKeyDown);
       stopTimerLoop();
