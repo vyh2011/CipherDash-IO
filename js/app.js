@@ -3,17 +3,23 @@ import { mountSpeedrunMode } from './speedrunMode.js';
 import { loadLeaderboardEntries, savePlayerName } from './storage.js';
 import { mountTrainMode } from './trainMode.js';
 
+import { normalizeRoomCode } from './raceClient.js';
+
 function getInitialRoute() {
   const params = new URLSearchParams(window.location.search);
   const paramMode = params.get('mode');
   const autostart = params.get('autostart') === '1';
+  const room = normalizeRoomCode(params.get('room') ?? '');
+  if (room.length >= 4) {
+    return { mode: 'speedrun', autostart: false, initialRoomCode: room };
+  }
   if (paramMode === 'speedrun' || paramMode === 'leaderboard') {
-    return { mode: paramMode, autostart };
+    return { mode: paramMode, autostart, initialRoomCode: '' };
   }
   if (autostart) {
-    return { mode: 'speedrun', autostart: true };
+    return { mode: 'speedrun', autostart: true, initialRoomCode: '' };
   }
-  return { mode: 'train', autostart: false };
+  return { mode: 'train', autostart: false, initialRoomCode: '' };
 }
 
 function initApp() {
@@ -77,7 +83,7 @@ function initApp() {
     });
   }
 
-  function setMode(nextMode, { autoStartSpeedrun = false } = {}) {
+  function setMode(nextMode, { autoStartSpeedrun = false, initialRoomCode = '' } = {}) {
     if (cleanupCurrentView) {
       cleanupCurrentView();
       cleanupCurrentView = null;
@@ -105,6 +111,7 @@ function initApp() {
           recentEntryId = newId;
         },
         autoStart: autoStartSpeedrun,
+        initialRoomCode,
         onActiveChange: (active) => {
           isSpeedrunActive = active;
           syncHeaderVisibility();
@@ -131,7 +138,10 @@ function initApp() {
     }
   });
 
-  setMode(initial.mode, { autoStartSpeedrun: initial.autostart });
+  setMode(initial.mode, {
+    autoStartSpeedrun: initial.autostart,
+    initialRoomCode: initial.initialRoomCode,
+  });
 }
 
 if (document.readyState === 'loading') {

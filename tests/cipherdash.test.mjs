@@ -24,6 +24,12 @@ import {
   DICTIONARY_SET,
 } from '../js/dictionary.js';
 import {
+  generateRoomCode,
+  normalizeRoomCode,
+  sanitizePlayerHandle,
+  validateRemoteRacePhrases,
+} from '../js/raceClient.js';
+import {
   repairOrSynthesizeSpeedrunPhrases,
   synthesizeSpeedrunPhrases,
   synthesizeTrainPhrases,
@@ -164,4 +170,29 @@ test('repairOrSynthesizeSpeedrunPhrases filters non-dictionary words and complet
       assert.ok(DICTIONARY_SET.has(word), `Expected "${word}" to be in DICTIONARY_SET`);
     }
   }
+});
+
+test('1v1 raceClient helpers normalize room codes, sanitize handles, and validate synced phrases', () => {
+  assert.equal(normalizeRoomCode(' ab-9*2k! '), 'AB92K');
+  assert.equal(normalizeRoomCode('abcdefghij'), 'ABCDEF');
+  assert.equal(sanitizePlayerHandle('   ', 'Host'), 'Host');
+  assert.equal(sanitizePlayerHandle('  <Alex>  ', 'Host'), '<Alex>');
+
+  for (let i = 0; i < 20; i++) {
+    const code = generateRoomCode();
+    assert.match(code, /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+  }
+
+  const phrases = synthesizeSpeedrunPhrases();
+  const validated = validateRemoteRacePhrases(phrases);
+  assert.ok(validated);
+  assert.equal(validated.length, SPEEDRUN_PHRASE_COUNT);
+  assert.equal(validated[0].plain, phrases[0].plain);
+
+  assert.equal(validateRemoteRacePhrases([]), null);
+  assert.equal(validateRemoteRacePhrases(phrases.slice(0, 4)), null);
+  assert.equal(
+    validateRemoteRacePhrases([{ plain: 'CAT DOG' }, ...phrases.slice(1)]),
+    null
+  );
 });

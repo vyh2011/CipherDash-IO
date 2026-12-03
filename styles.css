@@ -1354,6 +1354,8 @@ h3,
   height: 100%;
   min-height: 0;
   gap: 0.625rem;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .speedrun-arena {
@@ -1369,6 +1371,8 @@ h3,
   flex: 1 1 0%;
   min-height: 0;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .stopwatch-header {
@@ -1510,10 +1514,407 @@ h3,
 }
 
 .idle-preview-card {
+  display: none;
   border-radius: 1rem;
   border: 2px solid var(--border-soft);
   background-color: rgba(239, 246, 255, 0.6);
   padding: 0.75rem;
+}
+
+.race-entry-box {
+  margin-top: 0.75rem;
+  border-radius: 0.875rem;
+  border: 2px solid var(--border-card);
+  background-color: var(--bg-soft);
+  padding: 0.625rem 0.75rem;
+}
+
+.race-entry-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+
+.race-entry-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.race-entry-hint {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.race-entry-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.race-name-input {
+  flex: 1 1 8rem;
+  min-width: 7rem;
+}
+
+.race-create-btn {
+  border-color: var(--blue-400);
+  background-color: #e0f2fe;
+  color: var(--blue-800);
+  padding: 0.375rem 0.75rem;
+}
+
+.race-create-btn:hover:not(:disabled) {
+  border-color: var(--blue-600);
+  background-color: #dbeafe;
+}
+
+.race-join-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.race-code-input {
+  width: 5.5rem;
+  flex: 0 0 auto;
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.race-join-btn {
+  padding: 0.375rem 0.75rem;
+}
+
+/* 1v1 Live Room Lobby & Countdown */
+.room-lobby-wrap {
+  display: flex;
+  flex: 1 1 0%;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+.room-lobby-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-radius: 1rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft);
+  padding: 0.75rem;
+}
+
+.room-code-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.room-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.room-code-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 0.75rem;
+  border: 2px solid var(--blue-600);
+  background-color: #ffffff;
+  padding: 0.25rem 0.75rem;
+  font-size: 1.125rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--blue-800);
+  box-shadow: 0 2px 0 var(--border-soft);
+}
+
+.room-name-edit {
+  display: flex;
+  min-width: 11rem;
+  flex: 0 1 14rem;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.room-roster-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+}
+
+.room-player-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  border-radius: 0.875rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft);
+  padding: 0.75rem 0.875rem;
+}
+
+.room-player-card.is-ready {
+  border-color: var(--emerald-200);
+  background-color: var(--emerald-50);
+}
+
+.room-player-card.is-waiting {
+  border-style: dashed;
+  border-color: var(--blue-300);
+}
+
+.room-player-role {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.room-player-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.room-player-status {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.room-player-status.is-ok {
+  color: var(--emerald-700);
+}
+
+.room-player-status.is-wait {
+  color: var(--text-secondary);
+}
+
+.room-alert-note {
+  margin: 0;
+  border-radius: 0.75rem;
+  border: 2px solid var(--amber-200);
+  background-color: var(--amber-50);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--amber-700);
+}
+
+.room-lobby-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+}
+
+.room-guest-wait {
+  border-radius: 0.75rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft-blue);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--blue-800);
+}
+
+.countdown-num {
+  font-size: 4.5rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--blue-600);
+  text-shadow: 0 4px 0 var(--border-soft);
+}
+
+/* Live Opponent Progress Strip & Head-to-Head Results */
+.race-opponent-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.375rem;
+  flex-shrink: 0;
+  margin-bottom: 0.5rem;
+}
+
+.race-racer-pill {
+  min-width: 0;
+  border-radius: 0.75rem;
+  border: 2px solid var(--border-soft);
+  background-color: var(--bg-soft);
+  padding: 0.375rem 0.5rem;
+}
+
+.race-racer-pill.is-self {
+  border-color: var(--blue-300);
+  background-color: var(--bg-soft-blue);
+}
+
+.race-racer-pill.is-opponent {
+  border-color: var(--amber-200);
+  background-color: var(--amber-50);
+}
+
+.race-racer-pill.is-offline {
+  opacity: 0.7;
+  border-color: var(--red-300);
+  background-color: var(--red-50);
+}
+
+.race-racer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.6875rem;
+}
+
+.race-racer-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.race-racer-stat {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.race-mini-track {
+  height: 0.375rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: rgba(11, 37, 69, 0.08);
+}
+
+.race-mini-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 120ms ease-out;
+}
+
+.race-mini-fill.is-self {
+  background-color: var(--blue-600);
+}
+
+.race-mini-fill.is-opponent {
+  background-color: var(--amber-500);
+}
+
+.race-result-banner {
+  border-radius: 0.875rem;
+  border: 2px solid var(--border-card);
+  background-color: var(--bg-soft);
+  padding: 0.625rem 0.75rem;
+  font-size: 0.75rem;
+  color: var(--text-primary);
+}
+
+.race-result-banner.is-waiting {
+  border-color: var(--blue-300);
+  background-color: var(--bg-soft-blue);
+}
+
+.race-result-banner.is-win {
+  border-color: var(--emerald-500);
+  background-color: var(--emerald-50);
+}
+
+.race-result-banner.is-loss {
+  border-color: var(--amber-500);
+  background-color: var(--amber-50);
+}
+
+.race-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+}
+
+.race-result-headline {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.race-vs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.race-vs-col {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.125rem;
+  border-radius: 0.625rem;
+  border: 2px solid var(--border-soft);
+  background-color: #ffffff;
+  padding: 0.375rem 0.625rem;
+}
+
+.race-vs-col.is-winner {
+  border-color: var(--emerald-500);
+  box-shadow: 0 2px 0 var(--emerald-200);
+}
+
+.race-vs-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.race-vs-time {
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.race-vs-meta {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
 .idle-preview-kicker {
@@ -1793,7 +2194,7 @@ h3,
 
 .speedrun-leaderboard-slot {
   flex: 1 1 0%;
-  min-height: 0;
+  min-height: 12.5rem;
 }
 
 .leaderboard-card {
@@ -2457,7 +2858,24 @@ h3,
   }
 
   .idle-preview-card {
+    display: block;
     padding: 1rem;
+  }
+
+  .room-roster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .race-opponent-strip {
+    gap: 0.625rem;
+  }
+
+  .race-racer-pill {
+    padding: 0.4375rem 0.75rem;
+  }
+
+  .speedrun-leaderboard-slot {
+    min-height: 0;
   }
 
   .idle-preview-kicker,

@@ -8,6 +8,14 @@ import { createUnderlineBoard, renderMobileTouchKeypad } from './board.js';
 import { openGeminiKeyModal } from './geminiKeyModal.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
+import {
+  buildRoomInviteUrl,
+  connectRaceRoom,
+  generateRoomCode,
+  normalizeRoomCode,
+  sanitizePlayerHandle,
+  validateRemoteRacePhrases,
+} from './raceClient.js';
 import { playFeedbackTone } from './sound.js';
 import {
   loadGeminiApiKey,
@@ -37,6 +45,22 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function createEmptyOpponent(id, name) {
+  return {
+    id,
+    name: sanitizePlayerHandle(name, 'Opponent'),
+    connected: true,
+    phraseIndex: 0,
+    matchedChars: 0,
+    totalChars: 0,
+    completedPhrases: 0,
+    finishedMs: null,
+    accuracy: null,
+    charsPerSec: null,
+    lastSeenAt: Date.now(),
+  };
+}
+
 export function mountSpeedrunMode(
   container,
   {
@@ -44,12 +68,18 @@ export function mountSpeedrunMode(
     onRefreshLeaderboard,
     onLeaderboardUpdated,
     autoStart = false,
+    initialRoomCode = '',
     onActiveChange,
   }
 ) {
+  const cleanInitialRoom = normalizeRoomCode(initialRoomCode);
+
   const state = {
-    stage: 'IDLE', // 'IDLE' | 'LOADING' | 'READY' | 'RUNNING' | 'COMPLETED'
+    // 'IDLE' | 'LOADING' | 'READY' | 'RUNNING' | 'COMPLETED' | 'ROOM_CONNECTING' | 'ROOM_LOBBY' | 'ROOM_COUNTDOWN'
+    stage: 'IDLE',
+    raceMode: 'solo', // 'solo' | 'room'
     genError: null,
+    roomError: null,
     session: null,
     phraseIndex: 0,
     matchedInput: '',
@@ -60,10 +90,12 @@ export function mountSpeedrunMode(
     rejection: null,
     rejectionSeq: 0,
     playerName: loadPlayerName(),
+    joinCodeInput: cleanInitialRoom,
     saveError: null,
     savedRank: null,
     savedEntryId: null,
     geminiKey: loadGeminiApiKey(),
+    room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, opponent, hostAlert }
   };
 
   let timerStart = null;
@@ -74,6 +106,14 @@ export function mountSpeedrunMode(
   let preloadAbort = null;
   let preloadedSession = null;
   let preloadPromise = null;
+  let raceConn = null;
+  let raceConnectAbort = null;
+  let joinRetryTimer = null;
+  let presenceCheckTimer = null;
+  let countdownInterval = null;
+  let copiedResetTimer = null;
+  let progressThrottleTimer = null;
+  let lastProgressSentAt = 0;
   let destroyed = false;
 
   let activeBoardCtrl = null;
@@ -100,7 +140,11 @@ export function mountSpeedrunMode(
 
   function setStage(nextStage) {
     state.stage = nextStage;
-    const active = nextStage === 'LOADING' || nextStage === 'READY' || nextStage === 'RUNNING';
+    const active =
+      nextStage === 'LOADING' ||
+      nextStage === 'READY' ||
+      nextStage === 'RUNNING' ||
+      nextStage === 'ROOM_COUNTDOWN';
     onActiveChange?.(active);
   }
 
@@ -131,6 +175,37 @@ export function mountSpeedrunMode(
       rejectionTimer = null;
     }
     state.rejection = null;
+  }
+
+  function clearRoomTimers() {
+    if (joinRetryTimer !== null) {
+      window.clearInterval(joinRetryTimer);
+      joinRetryTimer = null;
+    }
+    if (presenceCheckTimer !== null) {
+      window.clearInterval(presenceCheckTimer);
+      presenceCheckTimer = null;
+    }
+    if (countdownInterval !== null) {
+      window.clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+    if (progressThrottleTimer !== null) {
+      window.clearTimeout(progressThrottleTimer);
+      progressThrottleTimer = null;
+    }
+  }
+
+  function teardownRoom() {
+    clearRoomTimers();
+    raceConnectAbort?.abort();
+    raceConnectAbort = null;
+    if (raceConn) {
+      raceConn.destroy();
+      raceConn = null;
+    }
+    state.room = null;
+    state.raceMode = 'solo';
   }
 
   function triggerRejection(charIndex, letter, reason = 'wrong_letter') {
@@ -188,24 +263,118 @@ export function mountSpeedrunMode(
       : 100;
   }
 
+  function getSessionTotalChars() {
+    if (!state.session?.phrases) return 0;
+    return state.session.phrases.reduce((sum, p) => sum + p.plain.length, 0);
+  }
+
+  function getMyProgressSnapshot() {
+    if (!state.session?.phrases) {
+      return { phraseIndex: 0, matchedChars: 0, totalChars: 0, completedPhrases: 0 };
+    }
+    let matchedBefore = 0;
+    for (let i = 0; i < state.phraseIndex; i++) {
+      matchedBefore += state.session.phrases[i]?.plain.length ?? 0;
+    }
+    const totalChars = getSessionTotalChars();
+    const matchedChars =
+      state.stage === 'COMPLETED'
+        ? totalChars
+        : Math.min(totalChars, matchedBefore + state.matchedInput.length);
+    const completedPhrases =
+      state.stage === 'COMPLETED' ? state.session.phrases.length : state.phraseIndex;
+    return {
+      phraseIndex: state.phraseIndex,
+      matchedChars,
+      totalChars,
+      completedPhrases,
+    };
+  }
+
+  function publishLiveProgress(force = false) {
+    if (state.raceMode !== 'room' || !raceConn || !state.room) return;
+    const snap = getMyProgressSnapshot();
+    const sendNow = () => {
+      lastProgressSentAt = performance.now();
+      raceConn?.publish('race:progress', {
+        raceId: state.room?.raceId,
+        ...snap,
+      });
+    };
+
+    if (force) {
+      if (progressThrottleTimer !== null) {
+        window.clearTimeout(progressThrottleTimer);
+        progressThrottleTimer = null;
+      }
+      sendNow();
+      return;
+    }
+
+    const elapsedSinceLast = performance.now() - lastProgressSentAt;
+    if (elapsedSinceLast >= 110) {
+      if (progressThrottleTimer !== null) {
+        window.clearTimeout(progressThrottleTimer);
+        progressThrottleTimer = null;
+      }
+      sendNow();
+    } else if (progressThrottleTimer === null) {
+      progressThrottleTimer = window.setTimeout(() => {
+        progressThrottleTimer = null;
+        if (!destroyed && state.raceMode === 'room' && state.stage === 'RUNNING') {
+          const latest = getMyProgressSnapshot();
+          lastProgressSentAt = performance.now();
+          raceConn?.publish('race:progress', {
+            raceId: state.room?.raceId,
+            ...latest,
+          });
+        }
+      }, Math.max(20, 110 - elapsedSinceLast));
+    }
+  }
+
   function renderHeaderAndBars() {
     const isSessionActive =
-      state.stage === 'READY' || state.stage === 'RUNNING' || state.stage === 'COMPLETED';
-    const showLeaderboard = state.stage === 'IDLE' || state.stage === 'COMPLETED';
+      state.stage === 'READY' ||
+      state.stage === 'RUNNING' ||
+      state.stage === 'COMPLETED' ||
+      state.stage === 'ROOM_COUNTDOWN';
+    const isExpandedStage =
+      state.stage === 'LOADING' ||
+      state.stage === 'READY' ||
+      state.stage === 'RUNNING' ||
+      state.stage === 'ROOM_CONNECTING' ||
+      state.stage === 'ROOM_LOBBY' ||
+      state.stage === 'ROOM_COUNTDOWN';
 
-    el.arena.classList.toggle('is-compact', showLeaderboard);
-    el.arena.classList.toggle('is-expanded', !showLeaderboard);
+    el.arena.classList.toggle('is-compact', !isExpandedStage);
+    el.arena.classList.toggle('is-expanded', isExpandedStage);
 
     const statusText =
       state.stage === 'IDLE'
         ? 'Stopwatch starts on first pressed letter'
         : state.stage === 'LOADING'
           ? `Preparing ${SPEEDRUN_PHRASE_COUNT}-phrase run…`
-          : state.stage === 'READY'
-            ? 'Armed · Press first letter key to start clock'
-            : state.stage === 'RUNNING'
-              ? 'Clock running'
-              : 'Run complete';
+          : state.stage === 'ROOM_CONNECTING'
+            ? `Connecting to room ${state.room?.code ?? ''}…`
+            : state.stage === 'ROOM_LOBBY'
+              ? `1v1 Live Room · Code ${state.room?.code ?? ''}`
+              : state.stage === 'ROOM_COUNTDOWN'
+                ? `Race starting in ${state.room?.countdownSeconds ?? 3}…`
+                : state.stage === 'READY'
+                  ? 'Armed · Press first letter key to start clock'
+                  : state.stage === 'RUNNING'
+                    ? state.raceMode === 'room'
+                      ? '1v1 Live Race active'
+                      : 'Clock running'
+                    : 'Run complete';
+
+    const canLeaveRoom =
+      state.raceMode === 'room' &&
+      (state.stage === 'ROOM_CONNECTING' ||
+        state.stage === 'ROOM_LOBBY' ||
+        state.stage === 'ROOM_COUNTDOWN' ||
+        state.stage === 'RUNNING');
 
     el.stopwatchHeader.innerHTML = `
       <div class="stopwatch-left">
@@ -220,7 +389,7 @@ export function mountSpeedrunMode(
                 : ''
           }"
         >${formatStopwatch(state.elapsedMs)}</div>
-        <span class="stopwatch-status-label">${statusText}</span>
+        <span class="stopwatch-status-label">${escapeHtml(statusText)}</span>
       </div>
       ${
         isSessionActive && state.session
@@ -235,12 +404,18 @@ export function mountSpeedrunMode(
           </div>
           ${
             state.stage !== 'COMPLETED'
-              ? '<button type="button" class="soft-btn" data-sr-abort>Abort Run</button>'
+              ? `<button type="button" class="soft-btn" data-sr-abort>${canLeaveRoom ? 'Leave Room' : 'Abort Run'}</button>`
               : ''
           }
         </div>
       `
-          : ''
+          : canLeaveRoom
+            ? `
+        <div class="stopwatch-right">
+          <button type="button" class="soft-btn" data-sr-abort>Leave Room</button>
+        </div>
+      `
+            : ''
       }
     `;
 
@@ -279,6 +454,131 @@ export function mountSpeedrunMode(
     });
   }
 
+  function updateOpponentBanner() {
+    if (state.raceMode !== 'room' || !state.room) return;
+    const banner = el.body.querySelector('[data-sr-opponent-strip]');
+    if (!banner) return;
+
+    const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
+    const mySnap = getMyProgressSnapshot();
+    const myPct = mySnap.totalChars > 0 ? Math.round((mySnap.matchedChars / mySnap.totalChars) * 100) : 0;
+
+    const opp = state.room.opponent;
+    const oppTotal = opp?.totalChars || mySnap.totalChars || 1;
+    const oppPct = opp
+      ? opp.finishedMs !== null
+        ? 100
+        : Math.min(100, Math.round((opp.matchedChars / oppTotal) * 100))
+      : 0;
+    const oppStatus = !opp
+      ? 'No opponent'
+      : opp.finishedMs !== null
+        ? `Finished ${formatStopwatch(opp.finishedMs)}`
+        : !opp.connected
+          ? 'Disconnected'
+          : `Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, opp.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} · ${oppPct}%`;
+
+    banner.innerHTML = `
+      <div class="race-racer-pill is-self">
+        <div class="race-racer-top">
+          <span class="race-racer-name">${escapeHtml(myName)} (You)</span>
+          <span class="race-racer-stat tabular-nums">Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, state.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} · ${myPct}%</span>
+        </div>
+        <div class="race-mini-track">
+          <div class="race-mini-fill is-self" style="width:${myPct}%;"></div>
+        </div>
+      </div>
+      <div class="race-racer-pill is-opponent ${opp && !opp.connected ? 'is-offline' : ''}">
+        <div class="race-racer-top">
+          <span class="race-racer-name">${escapeHtml(opp?.name ?? 'Opponent')}</span>
+          <span class="race-racer-stat tabular-nums">${escapeHtml(oppStatus)}</span>
+        </div>
+        <div class="race-mini-track">
+          <div class="race-mini-fill is-opponent" style="width:${oppPct}%;"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  function updateCompletedRaceBanner() {
+    if (state.raceMode !== 'room' || !state.room) return;
+    const vsSlot = el.body.querySelector('[data-sr-vs-result]');
+    if (!vsSlot) return;
+
+    const opp = state.room.opponent;
+    const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
+    const myAcc = getAccuracyPct();
+    const totalChars = getSessionTotalChars();
+    const myCps = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
+
+    if (!opp) {
+      vsSlot.innerHTML = `
+        <div class="race-result-banner is-waiting">
+          <span>Opponent left the room. Your time: <strong class="font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</strong></span>
+        </div>
+      `;
+      return;
+    }
+
+    if (opp.finishedMs === null) {
+      const oppTotal = opp.totalChars || totalChars || 1;
+      const oppPct = Math.min(100, Math.round((opp.matchedChars / oppTotal) * 100));
+      vsSlot.innerHTML = `
+        <div class="race-result-banner is-waiting">
+          <div class="race-result-head">
+            <span>You finished! Watching <strong>${escapeHtml(opp.name)}</strong>…</span>
+            <span class="font-mono tabular-nums" style="font-weight:700;">${
+              opp.connected
+                ? `Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, opp.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} (${oppPct}%)`
+                : 'Opponent disconnected'
+            }</span>
+          </div>
+          <div class="race-mini-track" style="margin-top:0.375rem;">
+            <div class="race-mini-fill is-opponent" style="width:${oppPct}%;"></div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const diffMs = Math.abs(state.elapsedMs - opp.finishedMs);
+    const diffSec = (diffMs / 1000).toFixed(2);
+    const outcome =
+      diffMs < 15
+        ? 'tie'
+        : state.elapsedMs < opp.finishedMs
+          ? 'win'
+          : 'loss';
+
+    const headline =
+      outcome === 'tie'
+        ? `Dead heat with ${escapeHtml(opp.name)}!`
+        : outcome === 'win'
+          ? `You defeated ${escapeHtml(opp.name)} by ${diffSec}s!`
+          : `${escapeHtml(opp.name)} finished ${diffSec}s faster`;
+
+    vsSlot.innerHTML = `
+      <div class="race-result-banner ${outcome === 'win' ? 'is-win' : outcome === 'loss' ? 'is-loss' : 'is-waiting'}">
+        <div class="race-result-headline">
+          ${outcome === 'win' ? ICONS.trophy('#059669') : ICONS.flag()}
+          <span>${headline}</span>
+        </div>
+        <div class="race-vs-grid">
+          <div class="race-vs-col ${outcome === 'win' ? 'is-winner' : ''}">
+            <span class="race-vs-label">${escapeHtml(myName)} (You)</span>
+            <span class="race-vs-time font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</span>
+            <span class="race-vs-meta tabular-nums">${myAcc.toFixed(1)}% · ${myCps.toFixed(2)} ch/s</span>
+          </div>
+          <div class="race-vs-col ${outcome === 'loss' ? 'is-winner' : ''}">
+            <span class="race-vs-label">${escapeHtml(opp.name)}</span>
+            <span class="race-vs-time font-mono tabular-nums">${formatStopwatch(opp.finishedMs)}</span>
+            <span class="race-vs-meta tabular-nums">${(opp.accuracy ?? 100).toFixed(1)}% · ${(opp.charsPerSec ?? 0).toFixed(2)} ch/s</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function updateActiveBoard() {
     if (!state.session || (state.stage !== 'READY' && state.stage !== 'RUNNING')) return;
     const currentPhrase = state.session.phrases[state.phraseIndex];
@@ -303,7 +603,7 @@ export function mountSpeedrunMode(
         liveStatusEl.innerHTML =
           '<span style="color:#DC2626;">Word finished — press Spacebar before the next word!</span>';
       } else if (state.rejection) {
-        liveStatusEl.innerHTML = `<span style="color:#DC2626;">Rejected ${state.rejection.letter} — keep typing!</span>`;
+        liveStatusEl.innerHTML = `<span style="color:#DC2626;">Rejected ${escapeHtml(state.rejection.letter)} — keep typing!</span>`;
       } else if (nextExpected === ' ') {
         liveStatusEl.innerHTML =
           '<span style="color:#1D4ED8;">Word complete · Press Spacebar for next word</span>';
@@ -318,6 +618,24 @@ export function mountSpeedrunMode(
     if (wordCountEl) {
       wordCountEl.textContent = `${currentPhrase.wordCount} words`;
     }
+    updateOpponentBanner();
+  }
+
+  function copyWithFeedback(text, kind) {
+    if (copiedResetTimer !== null) window.clearTimeout(copiedResetTimer);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    if (state.room) {
+      state.room.copiedKind = kind;
+      renderStageBody();
+      copiedResetTimer = window.setTimeout(() => {
+        if (state.room) {
+          state.room.copiedKind = null;
+          if (state.stage === 'ROOM_LOBBY') renderStageBody();
+        }
+      }, 1800);
+    }
   }
 
   function renderStageBody() {
@@ -326,26 +644,17 @@ export function mountSpeedrunMode(
 
     if (state.stage === 'IDLE') {
       activeBoardCtrl = null;
+      const errBanner = state.roomError || state.genError;
       el.body.innerHTML = `
         <div class="speedrun-idle-grid">
           <div class="idle-left-col">
             <h1 class="idle-title">${SPEEDRUN_PHRASE_COUNT}-Phrase A1Z26 Speedrun</h1>
             <p class="idle-desc">
-              Solve ${SPEEDRUN_PHRASE_COUNT} phrases (2 to 4 words each) as fast as possible with no reference key. Every letter A through Z appears at least once across the run.
+              Solve ${SPEEDRUN_PHRASE_COUNT} phrases (2 to 4 unrelated dictionary words each) with all 26 letters A–Z covered. Race solo or challenge a friend live with a room code.
             </p>
-            <ul class="idle-feature-grid">
-              <li class="idle-feature-item">
-                <span class="idle-feature-title">One phrase at a time</span>
-                <span class="idle-feature-sub">Letters drop onto each underline</span>
-              </li>
-              <li class="idle-feature-item">
-                <span class="idle-feature-title">Zero-latency trigger</span>
-                <span class="idle-feature-sub">Clock starts on first key</span>
-              </li>
-            </ul>
             ${
-              state.genError
-                ? `<div style="margin-top:0.75rem;border-radius:0.75rem;border:2px solid #FCA5A5;background:#FEF2F2;padding:0.5rem 0.75rem;font-size:0.75rem;font-weight:500;color:#991B1B;">${escapeHtml(state.genError)}</div>`
+              errBanner
+                ? `<div style="margin-top:0.5rem;border-radius:0.75rem;border:2px solid #FCA5A5;background:#FEF2F2;padding:0.4375rem 0.625rem;font-size:0.75rem;font-weight:600;color:#991B1B;">${escapeHtml(errBanner)}</div>`
                 : ''
             }
             <div class="idle-actions">
@@ -357,6 +666,42 @@ export function mountSpeedrunMode(
                 ${ICONS.sparkles()}
                 <span>${state.geminiKey ? 'AI Phrases On' : 'Optional AI Key'}</span>
               </button>
+            </div>
+
+            <div class="race-entry-box">
+              <div class="race-entry-header">
+                <span class="race-entry-title">
+                  ${ICONS.users()}
+                  <span>1v1 Live Race (Room Code)</span>
+                </span>
+                <span class="race-entry-hint">Same 5 phrases · Live progress</span>
+              </div>
+              <div class="race-entry-controls">
+                <input
+                  type="text"
+                  maxlength="24"
+                  value="${escapeHtml(state.playerName)}"
+                  placeholder="Your racer name"
+                  aria-label="Your racer name"
+                  class="text-input race-name-input"
+                  data-sr-race-name
+                />
+                <button type="button" class="soft-btn race-create-btn" data-sr-create-room>
+                  Create Room
+                </button>
+                <form class="race-join-form" data-sr-join-form>
+                  <input
+                    type="text"
+                    maxlength="6"
+                    value="${escapeHtml(state.joinCodeInput)}"
+                    placeholder="ROOM"
+                    aria-label="Join room code"
+                    class="text-input race-code-input font-mono"
+                    data-sr-join-code
+                  />
+                  <button type="submit" class="soft-btn race-join-btn">Join</button>
+                </form>
+              </div>
             </div>
           </div>
 
@@ -398,6 +743,39 @@ export function mountSpeedrunMode(
           },
         });
       });
+
+      const raceNameInput = el.body.querySelector('[data-sr-race-name]');
+      raceNameInput?.addEventListener('input', (e) => {
+        state.playerName = e.target.value;
+      });
+      raceNameInput?.addEventListener('blur', () => {
+        if (state.playerName.trim()) {
+          savePlayerName(state.playerName.trim());
+        }
+      });
+
+      const joinCodeInput = el.body.querySelector('[data-sr-join-code]');
+      joinCodeInput?.addEventListener('input', (e) => {
+        const clean = normalizeRoomCode(e.target.value);
+        state.joinCodeInput = clean;
+        if (e.target.value !== clean) e.target.value = clean;
+      });
+
+      el.body.querySelector('[data-sr-create-room]')?.addEventListener('click', (e) => {
+        if (e.detail > 0) e.currentTarget.blur();
+        void createRaceRoom();
+      });
+
+      el.body.querySelector('[data-sr-join-form]')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = normalizeRoomCode(state.joinCodeInput);
+        if (code.length < 4) {
+          state.roomError = 'Enter a valid 4–6 character room code.';
+          renderStageBody();
+          return;
+        }
+        void joinRaceRoom(code);
+      });
       return;
     }
 
@@ -413,10 +791,163 @@ export function mountSpeedrunMode(
       return;
     }
 
+    if (state.stage === 'ROOM_CONNECTING' && state.room) {
+      activeBoardCtrl = null;
+      el.body.innerHTML = `
+        <div class="loading-box">
+          ${ICONS.refreshCw('icon icon-spin')}
+          <p class="loading-title">Connecting to 1v1 Room <span class="font-mono">${escapeHtml(state.room.code)}</span>…</p>
+          <p class="loading-sub">Opening live WebSocket channel for real-time race sync</p>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.stage === 'ROOM_LOBBY' && state.room) {
+      activeBoardCtrl = null;
+      const r = state.room;
+      const myName = sanitizePlayerHandle(state.playerName, r.role === 'host' ? 'Host' : 'Challenger');
+      const opp = r.opponent;
+      const canStart = r.role === 'host' && Boolean(opp && opp.connected) && Boolean(state.session);
+      const inviteUrl = buildRoomInviteUrl(r.code);
+
+      el.body.innerHTML = `
+        <div class="room-lobby-wrap">
+          <div class="room-lobby-top">
+            <div class="room-code-block">
+              <span class="section-kicker" style="font-size:0.6875rem;">Room Code</span>
+              <div class="room-code-row">
+                <span class="room-code-badge font-mono" data-testid="room-code-display">${escapeHtml(r.code)}</span>
+                <button type="button" class="soft-btn" data-sr-copy-code>
+                  ${r.copiedKind === 'code' ? ICONS.check() : ICONS.copy()}
+                  <span>${r.copiedKind === 'code' ? 'Copied Code' : 'Copy Code'}</span>
+                </button>
+                <button type="button" class="soft-btn" data-sr-copy-link>
+                  ${r.copiedKind === 'link' ? ICONS.check() : ICONS.copy()}
+                  <span>${r.copiedKind === 'link' ? 'Copied Link' : 'Copy Invite Link'}</span>
+                </button>
+              </div>
+            </div>
+            <div class="room-name-edit">
+              <label for="lobby-player-name" class="control-label">Your Racer Name</label>
+              <input
+                id="lobby-player-name"
+                type="text"
+                maxlength="24"
+                value="${escapeHtml(state.playerName)}"
+                placeholder="${escapeHtml(myName)}"
+                class="text-input"
+                data-sr-lobby-name
+              />
+            </div>
+          </div>
+
+          <div class="room-roster-grid">
+            <div class="room-player-card is-ready">
+              <div class="room-player-role">${r.role === 'host' ? 'Host · You' : 'Challenger · You'}</div>
+              <div class="room-player-name">${escapeHtml(myName)}</div>
+              <div class="room-player-status is-ok">Connected &amp; Ready</div>
+            </div>
+            <div class="room-player-card ${opp && opp.connected ? 'is-ready' : 'is-waiting'}">
+              <div class="room-player-role">${r.role === 'host' ? 'Challenger' : 'Host'}</div>
+              <div class="room-player-name">${
+                opp ? escapeHtml(opp.name) : 'Waiting for opponent…'
+              }</div>
+              <div class="room-player-status ${opp && opp.connected ? 'is-ok' : 'is-wait'}">${
+                opp
+                  ? opp.connected
+                    ? 'Connected &amp; Ready'
+                    : 'Disconnected'
+                  : 'Share room code or invite link above'
+              }</div>
+            </div>
+          </div>
+
+          ${
+            r.hostAlert
+              ? `<p class="room-alert-note">${escapeHtml(r.hostAlert)}</p>`
+              : ''
+          }
+
+          <div class="room-lobby-actions">
+            ${
+              r.role === 'host'
+                ? `
+              <button type="button" class="primary-btn" data-sr-start-race ${canStart ? '' : 'disabled'}>
+                ${ICONS.play()}
+                <span>${canStart ? 'Start Live 1v1 Race' : 'Waiting for Opponent to Join…'}</span>
+              </button>
+            `
+                : `
+              <div class="room-guest-wait">
+                ${
+                  state.session && opp?.connected
+                    ? 'Connected! Waiting for Host to start the countdown…'
+                    : 'Looking for Host in room…'
+                }
+              </div>
+            `
+            }
+            <button type="button" class="soft-btn" data-sr-leave-room>Leave Room</button>
+          </div>
+        </div>
+      `;
+
+      el.body.querySelector('[data-sr-copy-code]')?.addEventListener('click', () => {
+        copyWithFeedback(r.code, 'code');
+      });
+      el.body.querySelector('[data-sr-copy-link]')?.addEventListener('click', () => {
+        copyWithFeedback(inviteUrl, 'link');
+      });
+      el.body.querySelector('[data-sr-leave-room]')?.addEventListener('click', () => {
+        abortRun();
+      });
+      el.body.querySelector('[data-sr-start-race]')?.addEventListener('click', () => {
+        startHostCountdown();
+      });
+
+      const lobbyNameEl = el.body.querySelector('[data-sr-lobby-name]');
+      lobbyNameEl?.addEventListener('input', (e) => {
+        state.playerName = e.target.value;
+        const nextHandle = sanitizePlayerHandle(state.playerName, r.role === 'host' ? 'Host' : 'Challenger');
+        raceConn?.setPlayerName(nextHandle);
+        const selfCardName = el.body.querySelector('.room-player-card .room-player-name');
+        if (selfCardName) selfCardName.textContent = nextHandle;
+      });
+      lobbyNameEl?.addEventListener('blur', () => {
+        const trimmed = state.playerName.trim();
+        if (trimmed) savePlayerName(trimmed);
+        const nextHandle = sanitizePlayerHandle(trimmed, r.role === 'host' ? 'Host' : 'Challenger');
+        raceConn?.publish('room:ready', { name: nextHandle, ready: true });
+      });
+      return;
+    }
+
+    if (state.stage === 'ROOM_COUNTDOWN' && state.room) {
+      activeBoardCtrl = null;
+      const oppName = state.room.opponent?.name ?? 'Opponent';
+      const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
+      el.body.innerHTML = `
+        <div class="loading-box">
+          <div class="countdown-num font-mono tabular-nums" data-testid="race-countdown-value">
+            ${state.room.countdownSeconds}
+          </div>
+          <p class="loading-title">${escapeHtml(myName)} vs ${escapeHtml(oppName)}</p>
+          <p class="loading-sub">Both racers share the same ${SPEEDRUN_PHRASE_COUNT} phrases · Hands on keys!</p>
+        </div>
+      `;
+      return;
+    }
+
     if ((state.stage === 'READY' || state.stage === 'RUNNING') && state.session) {
       if (!el.body.querySelector('[data-sr-active-wrap]')) {
         el.body.innerHTML = `
           <div class="speedrun-active-body" data-sr-active-wrap>
+            ${
+              state.raceMode === 'room'
+                ? '<div class="race-opponent-strip" data-sr-opponent-strip></div>'
+                : ''
+            }
             <div class="speedrun-board-center">
               <div data-sr-board-mount></div>
               <div class="speedrun-live-footer">
@@ -442,12 +973,14 @@ export function mountSpeedrunMode(
 
     if (state.stage === 'COMPLETED' && state.session) {
       activeBoardCtrl = null;
-      const totalChars = state.session.phrases.reduce((sum, p) => sum + p.plain.length, 0);
+      const totalChars = getSessionTotalChars();
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
+      const isRoom = state.raceMode === 'room' && state.room;
 
       el.body.innerHTML = `
         <div class="completed-wrap">
+          ${isRoom ? '<div data-sr-vs-result style="margin-bottom:0.625rem;"></div>' : ''}
           <div class="completed-grid">
             <div class="completed-left-col">
               <div class="completed-kicker">
@@ -508,11 +1041,24 @@ export function mountSpeedrunMode(
               `
               }
 
-              <div style="margin-top:0.625rem;">
-                <button type="button" class="soft-btn" data-sr-play-again>
-                  ${ICONS.rotateCcw('#2563EB')}
-                  <span>Play New ${SPEEDRUN_PHRASE_COUNT}-Phrase Run</span>
-                </button>
+              <div style="margin-top:0.625rem;display:flex;flex-wrap:wrap;gap:0.5rem;">
+                ${
+                  isRoom
+                    ? `
+                  ${
+                    state.room.role === 'host'
+                      ? `<button type="button" class="primary-btn" data-sr-rematch>${ICONS.rotateCcw('#ffffff')}<span>Rematch (New Phrases)</span></button>`
+                      : '<span class="room-guest-wait" style="padding:0.375rem 0.625rem;">Host can start a rematch</span>'
+                  }
+                  <button type="button" class="soft-btn" data-sr-leave-room>Leave Room</button>
+                `
+                    : `
+                  <button type="button" class="soft-btn" data-sr-play-again>
+                    ${ICONS.rotateCcw('#2563EB')}
+                    <span>Play New ${SPEEDRUN_PHRASE_COUNT}-Phrase Run</span>
+                  </button>
+                `
+                }
               </div>
             </div>
 
@@ -546,8 +1092,20 @@ export function mountSpeedrunMode(
         </div>
       `;
 
+      if (isRoom) {
+        updateCompletedRaceBanner();
+      }
+
       el.body.querySelector('[data-sr-play-again]')?.addEventListener('click', () => {
         void generateSpeedrun();
+      });
+
+      el.body.querySelector('[data-sr-rematch]')?.addEventListener('click', () => {
+        void startHostRematch();
+      });
+
+      el.body.querySelector('[data-sr-leave-room]')?.addEventListener('click', () => {
+        abortRun();
       });
 
       const saveForm = el.body.querySelector('[data-sr-save-form]');
@@ -586,16 +1144,11 @@ export function mountSpeedrunMode(
     }
   }
 
-  async function generateSpeedrun() {
+  function resetRunMetrics() {
     stopTimerLoop();
     clearRejection();
-    fetchAbort?.abort();
-    const controller = new AbortController();
-    fetchAbort = controller;
-
     timerStart = null;
     lastPhraseStart = null;
-    state.genError = null;
     state.phraseIndex = 0;
     state.matchedInput = '';
     state.elapsedMs = 0;
@@ -605,6 +1158,454 @@ export function mountSpeedrunMode(
     state.savedRank = null;
     state.savedEntryId = null;
     state.saveError = null;
+  }
+
+  function beginCountdownUi(raceId, countdownMs = 3000) {
+    if (!state.room || !state.session) return;
+    if (countdownInterval !== null) {
+      window.clearInterval(countdownInterval);
+      countdownInterval = null;
+    }
+
+    resetRunMetrics();
+    state.room.raceId = raceId;
+    if (state.room.opponent) {
+      state.room.opponent.phraseIndex = 0;
+      state.room.opponent.matchedChars = 0;
+      state.room.opponent.totalChars = getSessionTotalChars();
+      state.room.opponent.completedPhrases = 0;
+      state.room.opponent.finishedMs = null;
+      state.room.opponent.accuracy = null;
+      state.room.opponent.charsPerSec = null;
+    }
+
+    const totalSec = Math.max(1, Math.round(countdownMs / 1000));
+    state.room.countdownSeconds = totalSec;
+    setStage('ROOM_COUNTDOWN');
+    renderStageBody();
+    playFeedbackTone('correct', true);
+
+    const endAt = performance.now() + countdownMs;
+    countdownInterval = window.setInterval(() => {
+      if (destroyed || state.stage !== 'ROOM_COUNTDOWN' || !state.room) {
+        window.clearInterval(countdownInterval);
+        countdownInterval = null;
+        return;
+      }
+      const remainingMs = endAt - performance.now();
+      if (remainingMs <= 0) {
+        window.clearInterval(countdownInterval);
+        countdownInterval = null;
+        const now = performance.now();
+        timerStart = now;
+        lastPhraseStart = now;
+        setStage('RUNNING');
+        playFeedbackTone('phrase', true);
+        startTimerLoop();
+        renderStageBody();
+      } else {
+        const nextSec = Math.ceil(remainingMs / 1000);
+        if (nextSec !== state.room.countdownSeconds) {
+          state.room.countdownSeconds = nextSec;
+          playFeedbackTone('correct', true);
+          const numEl = el.body.querySelector('[data-testid="race-countdown-value"]');
+          if (numEl) numEl.textContent = String(nextSec);
+          renderHeaderAndBars();
+        }
+      }
+    }, 100);
+  }
+
+  function startHostCountdown() {
+    if (!state.room || state.room.role !== 'host' || !state.session || !raceConn) return;
+    if (!state.room.opponent || !state.room.opponent.connected) return;
+    const raceId = `race-${Date.now().toString(36)}`;
+    raceConn.publish('race:countdown', {
+      raceId,
+      phrases: state.session.phrases,
+      countdownMs: 3000,
+    });
+    beginCountdownUi(raceId, 3000);
+  }
+
+  async function startHostRematch() {
+    if (!state.room || state.room.role !== 'host' || !raceConn) return;
+    const nextSession = await generateSpeedrunSession({ apiKey: state.geminiKey });
+    if (destroyed || !state.room || !raceConn) return;
+    state.session = nextSession;
+    resetRunMetrics();
+    state.room.raceId = null;
+    if (state.room.opponent) {
+      state.room.opponent.phraseIndex = 0;
+      state.room.opponent.matchedChars = 0;
+      state.room.opponent.totalChars = getSessionTotalChars();
+      state.room.opponent.completedPhrases = 0;
+      state.room.opponent.finishedMs = null;
+      state.room.opponent.accuracy = null;
+      state.room.opponent.charsPerSec = null;
+    }
+    const myName = sanitizePlayerHandle(state.playerName, 'Host');
+    raceConn.publish('room:rematch', {
+      hostId: raceConn.clientId,
+      hostName: myName,
+      phrases: nextSession.phrases,
+    });
+    setStage('ROOM_LOBBY');
+    renderStageBody();
+  }
+
+  function startPresenceMonitor() {
+    if (presenceCheckTimer !== null) window.clearInterval(presenceCheckTimer);
+    presenceCheckTimer = window.setInterval(() => {
+      if (!state.room?.opponent) return;
+      const stale = Date.now() - state.room.opponent.lastSeenAt > 12000;
+      if (stale && state.room.opponent.connected) {
+        state.room.opponent.connected = false;
+        if (state.stage === 'ROOM_LOBBY') {
+          renderStageBody();
+        } else if (state.stage === 'RUNNING') {
+          updateOpponentBanner();
+        } else if (state.stage === 'COMPLETED') {
+          updateCompletedRaceBanner();
+        }
+      }
+    }, 3000);
+  }
+
+  function handleRoomEvent(ev) {
+    if (destroyed || !state.room || !raceConn) return;
+    const r = state.room;
+    const p = ev.payload;
+
+    if (ev.type === 'room:join') {
+      if (r.role !== 'host') return;
+      const myName = sanitizePlayerHandle(state.playerName, 'Host');
+      if (r.opponent && r.opponent.id !== ev.senderId && r.opponent.connected) {
+        raceConn.publish('room:full', { targetId: ev.senderId });
+        return;
+      }
+      r.opponent = createEmptyOpponent(ev.senderId, p.name);
+      r.hostAlert = null;
+      raceConn.publish('room:state', {
+        hostId: raceConn.clientId,
+        hostName: myName,
+        guestId: ev.senderId,
+        guestName: r.opponent.name,
+        phrases: state.session?.phrases ?? [],
+      });
+      if (state.stage === 'ROOM_LOBBY') renderStageBody();
+      return;
+    }
+
+    if (ev.type === 'room:full') {
+      if (r.role === 'guest' && p.targetId === raceConn.clientId) {
+        const fullCode = r.code;
+        teardownRoom();
+        state.roomError = `Room ${fullCode} already has 2 racers.`;
+        setStage('IDLE');
+        renderStageBody();
+      }
+      return;
+    }
+
+    if (ev.type === 'room:state') {
+      if (r.role !== 'guest') return;
+      if (p.guestId && p.guestId !== raceConn.clientId) return;
+      const validated = validateRemoteRacePhrases(p.phrases);
+      if (!validated) return;
+
+      if (joinRetryTimer !== null) {
+        window.clearInterval(joinRetryTimer);
+        joinRetryTimer = null;
+      }
+      state.session = {
+        runId: `room-${r.code}`,
+        phrases: validated,
+        totalLetters: validated.reduce((sum, item) => sum + item.letterCount, 0),
+        model: 'room-sync',
+      };
+      r.opponent = createEmptyOpponent(p.hostId || ev.senderId, p.hostName || 'Host');
+      r.hostAlert = null;
+      if (state.stage === 'ROOM_LOBBY') renderStageBody();
+      return;
+    }
+
+    if (ev.type === 'room:rematch') {
+      if (r.role !== 'guest') return;
+      const validated = validateRemoteRacePhrases(p.phrases);
+      if (!validated) return;
+      state.session = {
+        runId: `room-${r.code}`,
+        phrases: validated,
+        totalLetters: validated.reduce((sum, item) => sum + item.letterCount, 0),
+        model: 'room-sync',
+      };
+      resetRunMetrics();
+      r.raceId = null;
+      r.opponent = createEmptyOpponent(p.hostId || ev.senderId, p.hostName || 'Host');
+      setStage('ROOM_LOBBY');
+      renderStageBody();
+      return;
+    }
+
+    if (ev.type === 'room:ready') {
+      if (r.opponent && r.opponent.id === ev.senderId) {
+        r.opponent.name = sanitizePlayerHandle(p.name, r.opponent.name);
+        r.opponent.connected = true;
+        r.opponent.lastSeenAt = Date.now();
+        if (state.stage === 'ROOM_LOBBY') renderStageBody();
+      }
+      return;
+    }
+
+    if (ev.type === 'race:countdown') {
+      if (r.role !== 'guest') return;
+      const validated = validateRemoteRacePhrases(p.phrases);
+      if (!validated) return;
+      if (r.raceId && r.raceId === p.raceId) return;
+      state.session = {
+        runId: `room-${r.code}`,
+        phrases: validated,
+        totalLetters: validated.reduce((sum, item) => sum + item.letterCount, 0),
+        model: 'room-sync',
+      };
+      if (!r.opponent) {
+        r.opponent = createEmptyOpponent(ev.senderId, 'Host');
+      }
+      beginCountdownUi(String(p.raceId || 'race-1'), Math.min(5000, Math.max(1500, Number(p.countdownMs) || 3000)));
+      return;
+    }
+
+    if (ev.type === 'race:progress') {
+      if (!r.opponent || r.opponent.id !== ev.senderId) return;
+      if (r.raceId && p.raceId && p.raceId !== r.raceId) return;
+      r.opponent.connected = true;
+      r.opponent.lastSeenAt = Date.now();
+      r.opponent.phraseIndex = Math.max(0, Math.min(SPEEDRUN_PHRASE_COUNT - 1, Number(p.phraseIndex) || 0));
+      r.opponent.matchedChars = Math.max(0, Number(p.matchedChars) || 0);
+      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalChars());
+      r.opponent.completedPhrases = Math.max(0, Math.min(SPEEDRUN_PHRASE_COUNT, Number(p.completedPhrases) || 0));
+      if (state.stage === 'RUNNING') updateOpponentBanner();
+      else if (state.stage === 'COMPLETED') updateCompletedRaceBanner();
+      return;
+    }
+
+    if (ev.type === 'race:finish') {
+      if (!r.opponent || r.opponent.id !== ev.senderId) return;
+      if (r.raceId && p.raceId && p.raceId !== r.raceId) return;
+      r.opponent.connected = true;
+      r.opponent.lastSeenAt = Date.now();
+      r.opponent.finishedMs = Math.max(100, Number(p.elapsedMs) || 100);
+      r.opponent.accuracy = Number(p.accuracy) || 100;
+      r.opponent.charsPerSec = Number(p.charsPerSec) || 0;
+      r.opponent.completedPhrases = SPEEDRUN_PHRASE_COUNT;
+      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalChars());
+      r.opponent.matchedChars = r.opponent.totalChars;
+      if (state.stage === 'RUNNING') updateOpponentBanner();
+      else if (state.stage === 'COMPLETED') {
+        playFeedbackTone('phrase', true);
+        updateCompletedRaceBanner();
+      }
+      return;
+    }
+
+    if (ev.type === 'presence:ping') {
+      if (r.opponent && r.opponent.id === ev.senderId) {
+        const wasOffline = !r.opponent.connected;
+        r.opponent.connected = true;
+        r.opponent.lastSeenAt = Date.now();
+        if (p.name) r.opponent.name = sanitizePlayerHandle(p.name, r.opponent.name);
+        if (wasOffline && state.stage === 'ROOM_LOBBY') renderStageBody();
+      }
+      return;
+    }
+
+    if (ev.type === 'presence:leave') {
+      if (r.opponent && r.opponent.id === ev.senderId) {
+        r.opponent.connected = false;
+        if (r.role === 'host' && state.stage === 'ROOM_LOBBY') {
+          r.opponent = null;
+          r.hostAlert = 'Opponent left the room. Share the code to invite another challenger.';
+          renderStageBody();
+        } else if (state.stage === 'RUNNING') {
+          updateOpponentBanner();
+        } else if (state.stage === 'COMPLETED') {
+          updateCompletedRaceBanner();
+        }
+      }
+    }
+  }
+
+  async function createRaceRoom() {
+    teardownRoom();
+    fetchAbort?.abort();
+    resetRunMetrics();
+    state.genError = null;
+    state.roomError = null;
+    state.raceMode = 'room';
+
+    const cleanName = state.playerName.trim();
+    if (cleanName) savePlayerName(cleanName);
+    const myName = sanitizePlayerHandle(cleanName, 'Host');
+    const code = generateRoomCode();
+
+    state.room = {
+      code,
+      role: 'host',
+      status: 'connecting',
+      raceId: null,
+      countdownSeconds: 0,
+      copiedKind: null,
+      opponent: null,
+      hostAlert: null,
+    };
+    setStage('ROOM_CONNECTING');
+    renderStageBody();
+
+    const controller = new AbortController();
+    raceConnectAbort = controller;
+
+    try {
+      const [sessionData, conn] = await Promise.all([
+        preloadedSession
+          ? Promise.resolve(preloadedSession).then((s) => {
+              preloadedSession = null;
+              return s;
+            })
+          : generateSpeedrunSession({ apiKey: state.geminiKey, signal: controller.signal }),
+        connectRaceRoom({
+          roomCode: code,
+          role: 'host',
+          playerName: myName,
+          signal: controller.signal,
+          onStatusChange: (status) => {
+            if (state.room) state.room.status = status;
+          },
+          onEvent: handleRoomEvent,
+        }),
+      ]);
+
+      if (destroyed || controller.signal.aborted) {
+        conn.destroy();
+        return;
+      }
+
+      state.session = sessionData;
+      raceConn = conn;
+      setStage('ROOM_LOBBY');
+      startPresenceMonitor();
+      void startBackgroundPreload();
+      renderStageBody();
+    } catch (err) {
+      if (err?.name === 'AbortError' || destroyed) return;
+      teardownRoom();
+      state.roomError = err instanceof Error ? err.message : 'Unable to create live race room.';
+      setStage('IDLE');
+      renderStageBody();
+    }
+  }
+
+  async function joinRaceRoom(rawCode) {
+    const code = normalizeRoomCode(rawCode);
+    if (code.length < 4) {
+      state.roomError = 'Room code must be 4–6 characters.';
+      renderStageBody();
+      return;
+    }
+
+    teardownRoom();
+    fetchAbort?.abort();
+    resetRunMetrics();
+    state.genError = null;
+    state.roomError = null;
+    state.raceMode = 'room';
+    state.joinCodeInput = code;
+
+    const cleanName = state.playerName.trim();
+    if (cleanName) savePlayerName(cleanName);
+    const myName = sanitizePlayerHandle(cleanName, 'Challenger');
+
+    state.room = {
+      code,
+      role: 'guest',
+      status: 'connecting',
+      raceId: null,
+      countdownSeconds: 0,
+      copiedKind: null,
+      opponent: null,
+      hostAlert: null,
+    };
+    state.session = null;
+    setStage('ROOM_CONNECTING');
+    renderStageBody();
+
+    const controller = new AbortController();
+    raceConnectAbort = controller;
+
+    try {
+      const conn = await connectRaceRoom({
+        roomCode: code,
+        role: 'guest',
+        playerName: myName,
+        signal: controller.signal,
+        onStatusChange: (status) => {
+          if (state.room) state.room.status = status;
+        },
+        onEvent: handleRoomEvent,
+      });
+
+      if (destroyed || controller.signal.aborted) {
+        conn.destroy();
+        return;
+      }
+
+      raceConn = conn;
+      setStage('ROOM_LOBBY');
+      startPresenceMonitor();
+
+      const sendJoin = () => {
+        const handle = sanitizePlayerHandle(state.playerName, 'Challenger');
+        raceConn?.publish('room:join', { name: handle });
+      };
+      sendJoin();
+
+      let attempts = 0;
+      joinRetryTimer = window.setInterval(() => {
+        if (destroyed || state.stage !== 'ROOM_LOBBY' || state.session) {
+          window.clearInterval(joinRetryTimer);
+          joinRetryTimer = null;
+          return;
+        }
+        attempts += 1;
+        sendJoin();
+        if (attempts === 8 && state.room && !state.session) {
+          state.room.hostAlert = `Still waiting for Host in room ${code}. Ask your friend to keep their room open.`;
+          renderStageBody();
+        }
+      }, 1500);
+
+      renderStageBody();
+    } catch (err) {
+      if (err?.name === 'AbortError' || destroyed) return;
+      teardownRoom();
+      state.roomError = err instanceof Error ? err.message : 'Unable to join live race room.';
+      setStage('IDLE');
+      renderStageBody();
+    }
+  }
+
+  async function generateSpeedrun() {
+    teardownRoom();
+    state.raceMode = 'solo';
+    stopTimerLoop();
+    clearRejection();
+    fetchAbort?.abort();
+    const controller = new AbortController();
+    fetchAbort = controller;
+
+    resetRunMetrics();
+    state.genError = null;
+    state.roomError = null;
 
     const applyReadySession = (data) => {
       state.session = data;
@@ -651,13 +1652,9 @@ export function mountSpeedrunMode(
 
   function abortRun() {
     fetchAbort?.abort();
-    stopTimerLoop();
-    clearRejection();
-    timerStart = null;
-    lastPhraseStart = null;
+    teardownRoom();
+    resetRunMetrics();
     state.session = null;
-    state.elapsedMs = 0;
-    state.matchedInput = '';
     setStage('IDLE');
     renderStageBody();
   }
@@ -708,12 +1705,25 @@ export function mountSpeedrunMode(
           state.matchedInput = '';
           renderHeaderAndBars();
           updateActiveBoard();
+          publishLiveProgress(true);
         } else {
           stopTimerLoop();
-          const finalMs = timerStart !== null ? Math.max(100, now - timerStart) : splitMs;
+          const finalMs = timerStart !== null ? Math.max(100, now - timerStart) : Math.max(100, splitMs);
           state.elapsedMs = finalMs;
           setStage('COMPLETED');
           playFeedbackTone('finish', true);
+          if (state.raceMode === 'room' && raceConn && state.room) {
+            const totalChars = getSessionTotalChars();
+            const accuracy = getAccuracyPct();
+            const charsPerSec = finalMs > 0 ? Math.round((totalChars / (finalMs / 1000)) * 100) / 100 : 0;
+            raceConn.publish('race:finish', {
+              raceId: state.room.raceId,
+              elapsedMs: Math.round(finalMs),
+              accuracy,
+              charsPerSec,
+              totalChars,
+            });
+          }
           renderStageBody();
         }
       } else {
@@ -722,6 +1732,7 @@ export function mountSpeedrunMode(
         }
         renderHeaderAndBars();
         updateActiveBoard();
+        publishLiveProgress(false);
       }
     } else {
       playFeedbackTone('error', true);
@@ -758,7 +1769,9 @@ export function mountSpeedrunMode(
 
   renderStageBody();
   void startBackgroundPreload();
-  if (autoStart) {
+  if (cleanInitialRoom.length >= 4) {
+    void joinRaceRoom(cleanInitialRoom);
+  } else if (autoStart) {
     void generateSpeedrun();
   }
 
@@ -772,8 +1785,10 @@ export function mountSpeedrunMode(
       window.removeEventListener('keydown', onKeyDown);
       stopTimerLoop();
       clearRejection();
+      if (copiedResetTimer !== null) window.clearTimeout(copiedResetTimer);
       fetchAbort?.abort();
       preloadAbort?.abort();
+      teardownRoom();
     },
   };
 }
