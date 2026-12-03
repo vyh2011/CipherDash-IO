@@ -496,7 +496,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cipher26 server listening on http://localhost:${PORT}`);
+    console.log(`CipherDash server listening on http://localhost:${PORT}`);
   });
 }
 

@@ -66,8 +66,6 @@ export interface TrainSettingsState {
   showVowelCues: boolean;
   autoSkipSpace: boolean;
   showDrillTimer: boolean;
-  arcadeComboMode: boolean;
-  soundEnabled: boolean;
   strictMistakeReset: boolean;
 }
 
@@ -79,8 +77,6 @@ const DEFAULT_TRAIN_SETTINGS: TrainSettingsState = {
   showVowelCues: false,
   autoSkipSpace: false,
   showDrillTimer: false,
-  arcadeComboMode: false,
-  soundEnabled: false,
   strictMistakeReset: false,
 };
 
@@ -127,16 +123,6 @@ const TRAIN_SETTING_ITEMS: readonly SettingDefinition[] = [
     description: 'Show a live stopwatch counter for the current drill.',
   },
   {
-    key: 'arcadeComboMode',
-    label: 'Arcade combo & XP',
-    description: 'Track hit multipliers (x2–x4) and session XP points.',
-  },
-  {
-    key: 'soundEnabled',
-    label: 'Sound effects',
-    description: 'Play tactile audio chimes for hits, rejections, and solves.',
-  },
-  {
     key: 'strictMistakeReset',
     label: 'Strict reset on mistake',
     description: 'Reset current phrase progress back to zero on any wrong key.',
@@ -156,6 +142,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
   // Settings — all disabled by default except autoAdvance: true
   const [settings, setSettings] = useState<TrainSettingsState>(DEFAULT_TRAIN_SETTINGS);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState<boolean>(false);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
 
   // Single-letter state
   const [currentLetter, setCurrentLetter] = useState<string>(() =>
@@ -183,12 +170,10 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
   const [drillElapsedMs, setDrillElapsedMs] = useState<number>(0);
   const drillStartRef = useRef<number>(Date.now());
 
-  // Session progress, combo & per-letter mastery
+  // Session progress & per-letter mastery
   const [solvedCount, setSolvedCount] = useState<number>(0);
   const [streak, setStreak] = useState<number>(0);
   const [bestStreak, setBestStreak] = useState<number>(0);
-  const [combo, setCombo] = useState<number>(0);
-  const [xp, setXp] = useState<number>(0);
   const [totalAttempts, setTotalAttempts] = useState<number>(0);
   const [correctAttempts, setCorrectAttempts] = useState<number>(0);
   const [letterStats, setLetterStats] = useState<Record<string, LetterStats>>(loadStoredStats);
@@ -419,14 +404,8 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
           setBestStreak((b) => Math.max(b, next));
           return next;
         });
-        setCombo((c) => {
-          const nextCombo = c + 1;
-          const mult = Math.min(4, 1 + Math.floor(nextCombo / 4));
-          setXp((prevXp) => prevXp + 10 * mult);
-          return nextCombo;
-        });
         recordLetterOutcome(currentLetter, true);
-        playFeedbackTone('correct', settings.soundEnabled);
+        playFeedbackTone('correct', !isMuted);
         setSingleLetterMatched(true);
         if (settings.autoAdvance) {
           clearAdvanceTimer();
@@ -436,10 +415,9 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
         }
       } else {
         setStreak(0);
-        setCombo(0);
         setLastWrongTyped(guess);
         recordLetterOutcome(currentLetter, false);
-        playFeedbackTone('error', settings.soundEnabled);
+        playFeedbackTone('error', !isMuted);
         triggerRejection(0, guess, 'wrong_letter');
       }
     },
@@ -448,7 +426,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
       currentLetter,
       clearRejection,
       recordLetterOutcome,
-      settings.soundEnabled,
+      isMuted,
       settings.autoAdvance,
       clearAdvanceTimer,
       advanceLetter,
@@ -502,12 +480,6 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
             recordLetterOutcome(outcome.expectedChar, true);
             setTotalAttempts((n) => n + 1);
             setCorrectAttempts((n) => n + 1);
-            setCombo((c) => {
-              const nextCombo = c + 1;
-              const mult = Math.min(4, 1 + Math.floor(nextCombo / 5));
-              setXp((prevXp) => prevXp + 5 * mult);
-              return nextCombo;
-            });
           }
 
           if (outcome.isExactMatch) {
@@ -517,8 +489,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
               setBestStreak((b) => Math.max(b, next));
               return next;
             });
-            setXp((prevXp) => prevXp + 25);
-            playFeedbackTone('phrase', settings.soundEnabled);
+            playFeedbackTone('phrase', !isMuted);
             setPhraseSolvedBanner(true);
             if (settings.autoAdvance) {
               clearAdvanceTimer();
@@ -527,7 +498,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
               }, 380);
             }
           } else {
-            playFeedbackTone('correct', settings.soundEnabled);
+            playFeedbackTone('correct', !isMuted);
           }
         }
       } else {
@@ -537,11 +508,10 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
         }
         setTotalAttempts((n) => n + 1);
         setStreak(0);
-        setCombo(0);
         setLastWrongTyped(
           outcome.reason === 'need_space' ? 'SPACE' : outcome.attemptedKey
         );
-        playFeedbackTone('error', settings.soundEnabled);
+        playFeedbackTone('error', !isMuted);
 
         const slotIdx = outcome.rejectedAtCharIndex ?? phraseMatchedInput.length;
         const rejectDisplayChar =
@@ -558,7 +528,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
       phraseSolvedBanner,
       phraseMatchedInput,
       settings.autoSkipSpace,
-      settings.soundEnabled,
+      isMuted,
       settings.autoAdvance,
       settings.strictMistakeReset,
       clearRejection,
@@ -665,8 +635,6 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
     setSolvedCount(0);
     setStreak(0);
     setBestStreak(0);
-    setCombo(0);
-    setXp(0);
     setTotalAttempts(0);
     setCorrectAttempts(0);
     setLetterStats({});
@@ -693,7 +661,6 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
 
   const accuracyPct =
     totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 100;
-  const comboMultiplier = Math.min(4, 1 + Math.floor(combo / (difficulty === 'letters' ? 4 : 5)));
 
   const currentLetterNum = letterToNumber(currentLetter) ?? 1;
   const nearestLandmark = useMemo(() => {
@@ -882,7 +849,7 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
               )}
             </div>
 
-            {/* Desktop Settings Section (10 Settings, disabled by default except autoAdvance) */}
+            {/* Desktop Settings Section (8 Settings, disabled by default except autoAdvance) */}
             <div className="hidden min-h-0 flex-1 flex-col border-t-2 border-[#EFF6FF] pt-2.5 lg:flex">
               <div className="mb-1.5 flex shrink-0 items-center justify-between">
                 <h3 className="font-display text-xs font-extrabold uppercase tracking-wider text-[#0B2545]">
@@ -930,18 +897,8 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
               <span aria-hidden="true">·</span>
               <span className="font-semibold tabular-nums whitespace-nowrap">
                 Streak {streak}
-                {!(settings.arcadeComboMode && settings.showDrillTimer) && (
-                  <span className="hidden xl:inline"> (Best {bestStreak})</span>
-                )}
+                <span className="hidden xl:inline"> (Best {bestStreak})</span>
               </span>
-              {settings.arcadeComboMode && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono font-extrabold text-[#1D4ED8] tabular-nums whitespace-nowrap">
-                    x{comboMultiplier} · {xp}XP
-                  </span>
-                </>
-              )}
               {settings.showDrillTimer && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -957,18 +914,18 @@ export function TrainMode({ onResetUserData }: TrainModeProps = {}) {
                 type="button"
                 onClick={(e) => {
                   if (e.detail > 0) e.currentTarget.blur();
-                  toggleSetting('soundEnabled');
+                  setIsMuted((m) => !m);
                 }}
-                aria-label={settings.soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+                aria-label={isMuted ? 'Enable sound effects' : 'Mute sound effects'}
                 className="inline-flex items-center gap-1 rounded-xl border-2 border-[#DBEAFE] bg-[#F4F9FF] px-2 py-1 sm:px-2.5 text-[11px] sm:text-xs font-bold text-[#1E3A5F] shadow-[0_2px_0_#DBEAFE] transition-all hover:border-[#60A5FA] active:translate-y-[1px] whitespace-nowrap shrink-0"
               >
-                {settings.soundEnabled ? (
+                {!isMuted ? (
                   <Volume2 className="h-3.5 w-3.5 text-[#2563EB]" />
                 ) : (
                   <VolumeX className="h-3.5 w-3.5 text-[#64748B]" />
                 )}
                 <span className="hidden sm:inline">
-                  {settings.soundEnabled ? 'Sound On' : 'Muted'}
+                  {!isMuted ? 'Sound On' : 'Muted'}
                 </span>
               </button>
               <button

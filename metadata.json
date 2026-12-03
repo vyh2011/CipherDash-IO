@@ -1,6 +1,6 @@
 {
-  "name": "Cipher26",
-  "description": "A1Z26 number-to-letter cipher trainer and competitive 10-phrase speedrun arena.",
+  "name": "CipherDash",
+  "description": "A1Z26 number-to-letter cipher game and competitive 5-phrase speedrun arena.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

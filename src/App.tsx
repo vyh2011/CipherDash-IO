@@ -83,17 +83,17 @@ export default function App() {
       {/* Strict 3-Zone Game Top Bar (temporarily hidden during active speedrun) */}
       {showHeader && (
         <header className="shrink-0 overflow-x-hidden border-b-2 border-[#1E3A8A] bg-[#0B2545]">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-1.5 px-2.5 py-2 sm:gap-8 sm:px-6 sm:py-3">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-1 px-2.5 py-2 sm:gap-8 sm:px-6 sm:py-3">
           {/* Zone 1: Single-element brand wordmark with geometric tile emblem */}
           <button
             type="button"
             onClick={() => setMode('train')}
-            className="inline-flex items-center gap-1.5 font-display text-sm font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 sm:gap-2 sm:text-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
+            className="inline-flex items-center gap-1 font-display text-[13px] font-extrabold tracking-tight text-white whitespace-nowrap shrink-0 sm:gap-2 sm:text-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8]"
           >
             <svg
               aria-hidden="true"
               viewBox="0 0 28 28"
-              className="h-5 w-5 shrink-0 sm:h-6 sm:w-6"
+              className="h-4 w-4 shrink-0 sm:h-6 sm:w-6"
               fill="none"
             >
               <rect x="2" y="2" width="24" height="24" rx="7" fill="#2563EB" stroke="#60A5FA" strokeWidth="2" />
@@ -101,11 +101,11 @@ export default function App() {
               <path d="M11.5 13.5L14 8.5L16.5 13.5" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
               <path d="M12.2 12.2H15.8" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
             </svg>
-            <span>Cipher26</span>
+            <span>CipherDash.IO</span>
           </button>
 
           {/* Zone 2: Clean single-line navigation links */}
-          <nav aria-label="Primary Modes" className="flex items-center gap-2.5 text-[11px] font-semibold sm:gap-7 sm:text-sm">
+          <nav aria-label="Primary Modes" className="flex items-center gap-2 text-[11px] font-semibold sm:gap-7 sm:text-sm">
             {(
               [
                 { id: 'train', label: 'Train' },
@@ -143,7 +143,14 @@ export default function App() {
               }
               className="rounded-xl border border-[#60A5FA]/40 bg-[#2563EB] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-[0_3px_0_#1E40AF] transition-all hover:bg-[#3B82F6] active:translate-y-[1px] active:shadow-[0_2px_0_#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38BDF8] whitespace-nowrap shrink-0 sm:px-4 sm:py-2 sm:text-xs"
             >
-              {mode === 'speedrun' ? 'Train' : 'Start Speedrun'}
+              {mode === 'speedrun' ? (
+                'Train'
+              ) : (
+                <>
+                  <span className="sm:hidden">Dash</span>
+                  <span className="hidden sm:inline">Start Speedrun</span>
+                </>
+              )}
             </button>
           </div>
         </div>
