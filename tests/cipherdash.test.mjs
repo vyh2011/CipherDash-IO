@@ -28,7 +28,7 @@ import {
   CLEAN_INTERMEDIATE_WORDS,
   DICTIONARY_SET,
 } from '../js/dictionary.js';
-import { sanitizeLeaderboardPayload } from '../js/globalLeaderboard.js';
+import { extractGoogleFirstName, sanitizeLeaderboardPayload } from '../js/globalLeaderboard.js';
 import {
   generateRoomCode,
   normalizeRoomCode,
@@ -307,4 +307,11 @@ test('sanitizeLeaderboardPayload enforces uid, trimmed name, time bounds, and 80
   assert.throws(() =>
     sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 25000, accuracy: 100, totalLetters: 91 })
   );
+});
+
+test('extractGoogleFirstName extracts non-editable first name with email fallback', () => {
+  assert.equal(extractGoogleFirstName({ displayName: 'Vincent Hu', email: 'vhu@example.com' }), 'Vincent');
+  assert.equal(extractGoogleFirstName({ displayName: '  Alice  Marie  Smith ', email: '' }), 'Alice');
+  assert.equal(extractGoogleFirstName({ displayName: '', email: 'jordan.lee@example.com' }), 'Jordan');
+  assert.equal(extractGoogleFirstName({ displayName: '', email: '' }), 'Player');
 });

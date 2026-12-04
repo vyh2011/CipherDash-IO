@@ -18,6 +18,27 @@ let cachedRuntimePromise = null;
 let cachedAuthUser = null;
 const authListeners = new Set();
 
+export function extractGoogleFirstName(user) {
+  const rawDisplay = String(user?.displayName || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (rawDisplay) {
+    const firstToken = rawDisplay.split(' ')[0].replace(/[^\p{L}\p{N}'-]/gu, '');
+    if (firstToken) return firstToken.slice(0, 24);
+  }
+  const rawEmail = String(user?.email || '').trim();
+  if (rawEmail.includes('@')) {
+    const localToken = rawEmail
+      .split('@')[0]
+      .split(/[._+-]/)[0]
+      .replace(/[^\p{L}\p{N}'-]/gu, '');
+    if (localToken) {
+      return (localToken.charAt(0).toUpperCase() + localToken.slice(1)).slice(0, 24);
+    }
+  }
+  return 'Player';
+}
+
 export function sanitizeLeaderboardPayload({
   uid,
   playerName,
@@ -99,6 +120,8 @@ function notifyAuthListeners(user) {
     ? {
         uid: user.uid,
         displayName: user.displayName || '',
+        email: user.email || '',
+        firstName: extractGoogleFirstName(user),
         emailVerified: Boolean(user.emailVerified),
       }
     : null;
@@ -264,7 +287,6 @@ function makeFirestoreEntryId() {
 }
 
 export async function submitGlobalLeaderboardScore({
-  playerName,
   elapsedMs,
   accuracy,
   totalLetters = SPEEDRUN_TOTAL_LETTERS,
@@ -278,9 +300,10 @@ export async function submitGlobalLeaderboardScore({
     throw new Error('Google sign-in is required to submit to the global leaderboard.');
   }
 
+  const lockedFirstName = extractGoogleFirstName(auth.currentUser);
   const payload = sanitizeLeaderboardPayload({
     uid: auth.currentUser.uid,
-    playerName,
+    playerName: lockedFirstName,
     elapsedMs,
     accuracy,
     totalLetters,

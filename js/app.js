@@ -4,12 +4,11 @@ import {
   initGlobalLeaderboard,
   onGlobalAuthChange,
   signInWithGoogleForLeaderboard,
-  signOutFromLeaderboard,
 } from './globalLeaderboard.js';
 import { renderLeaderboardView } from './leaderboardView.js';
 import { normalizeRoomCode } from './raceClient.js';
 import { mountSpeedrunMode } from './speedrunMode.js';
-import { loadLeaderboardEntries, savePlayerName } from './storage.js';
+import { savePlayerName } from './storage.js';
 import { mountTrainMode } from './trainMode.js';
 
 function getInitialRoute() {
@@ -35,6 +34,7 @@ function initApp() {
   const mainEl = document.getElementById('app-main');
   const brandBtn = document.getElementById('brand-home-btn');
   const ctaWrap = document.getElementById('header-cta-wrap');
+  const signInBtn = document.getElementById('header-signin-btn');
   const ctaBtn = document.getElementById('header-cta-btn');
   const navButtons = Array.from(document.querySelectorAll('[data-nav-mode]'));
 
@@ -43,11 +43,10 @@ function initApp() {
   let isSpeedrunActive = false;
   let isFocusMode = false;
 
-  let leaderboardScope = 'global'; // 'global' | 'local'
-  let localLeaderboard = loadLeaderboardEntries();
   let globalLeaderboard = [];
   let isGlobalLoading = true;
   let globalError = null;
+  let isSignInPending = false;
   let currentUser = getCurrentGlobalUser();
   let recentEntryId = null;
 
@@ -81,8 +80,21 @@ function initApp() {
     ctaBtn.textContent = 'Join Game';
     ctaBtn.classList.toggle('hidden', hideJoinBtn);
     ctaBtn.disabled = hideJoinBtn;
-    ctaWrap?.classList.toggle('is-hidden-cta', hideJoinBtn);
-    if (hideJoinBtn) {
+
+    const hideSignInBtn = Boolean(currentUser);
+    if (signInBtn) {
+      signInBtn.classList.toggle('hidden', hideSignInBtn);
+      signInBtn.disabled = hideSignInBtn || isSignInPending;
+      if (hideSignInBtn) {
+        signInBtn.setAttribute('aria-hidden', 'true');
+      } else {
+        signInBtn.removeAttribute('aria-hidden');
+      }
+    }
+
+    const hideAllCtas = hideJoinBtn && hideSignInBtn;
+    ctaWrap?.classList.toggle('is-hidden-cta', hideAllCtas);
+    if (hideAllCtas) {
       ctaWrap?.setAttribute('aria-hidden', 'true');
     } else {
       ctaWrap?.removeAttribute('aria-hidden');
@@ -92,10 +104,9 @@ function initApp() {
 
   function getLeaderboardState() {
     return {
-      scope: leaderboardScope,
-      entries: leaderboardScope === 'global' ? globalLeaderboard : localLeaderboard,
-      isLoading: leaderboardScope === 'global' ? isGlobalLoading : false,
-      error: leaderboardScope === 'global' ? globalError : null,
+      entries: globalLeaderboard,
+      isLoading: isGlobalLoading,
+      error: globalError,
       currentUser,
     };
   }
@@ -117,7 +128,7 @@ function initApp() {
       globalLeaderboard = entries;
       globalError = null;
     } catch {
-      globalError = 'Could not reach the global leaderboard right now. Showing local view is still available.';
+      globalError = 'Could not reach the global leaderboard right now.';
     } finally {
       isGlobalLoading = false;
       paintActiveLeaderboard();
@@ -125,41 +136,22 @@ function initApp() {
   }
 
   function refreshLeaderboard() {
-    localLeaderboard = loadLeaderboardEntries();
-    if (leaderboardScope === 'global') {
-      void refreshGlobalLeaderboard();
-    } else {
-      paintActiveLeaderboard();
-    }
-  }
-
-  function setLeaderboardScope(nextScope) {
-    leaderboardScope = nextScope === 'local' ? 'local' : 'global';
-    if (leaderboardScope === 'local') {
-      localLeaderboard = loadLeaderboardEntries();
-      paintActiveLeaderboard();
-    } else {
-      void refreshGlobalLeaderboard();
-    }
+    void refreshGlobalLeaderboard();
   }
 
   async function handleGlobalSignIn() {
+    if (isSignInPending || currentUser) return;
+    isSignInPending = true;
+    syncHeaderControls();
     try {
       globalError = null;
       await signInWithGoogleForLeaderboard();
-      paintActiveLeaderboard();
     } catch (err) {
       globalError = err instanceof Error ? err.message : 'Google sign-in failed.';
       paintActiveLeaderboard();
-    }
-  }
-
-  async function handleGlobalSignOut() {
-    try {
-      await signOutFromLeaderboard();
-      paintActiveLeaderboard();
-    } catch {
-      // ignore sign-out errors
+    } finally {
+      isSignInPending = false;
+      syncHeaderControls();
     }
   }
 
@@ -170,13 +162,8 @@ function initApp() {
     renderLeaderboardView(mount, {
       entries: lb.entries,
       highlightEntryId: recentEntryId,
-      scope: lb.scope,
-      onScopeChange: setLeaderboardScope,
       isLoading: lb.isLoading,
       error: lb.error,
-      currentUser: lb.currentUser,
-      onSignIn: handleGlobalSignIn,
-      onSignOut: handleGlobalSignOut,
       onRefresh: refreshLeaderboard,
       onStartSpeedrun: () => setMode('speedrun', { autoStartSpeedrun: true }),
       compact: false,
@@ -209,12 +196,9 @@ function initApp() {
     } else if (mode === 'speedrun') {
       const ctrl = mountSpeedrunMode(mainEl, {
         getLeaderboardState,
-        onLeaderboardScopeChange: setLeaderboardScope,
         onRefreshLeaderboard: refreshLeaderboard,
-        onLeaderboardUpdated: ({ globalEntries, localEntries, newId, scope }) => {
+        onLeaderboardUpdated: ({ globalEntries, newId }) => {
           if (Array.isArray(globalEntries)) globalLeaderboard = globalEntries;
-          if (Array.isArray(localEntries)) localLeaderboard = localEntries;
-          if (scope) leaderboardScope = scope;
           if (newId) recentEntryId = newId;
           paintActiveLeaderboard();
         },
@@ -244,12 +228,17 @@ function initApp() {
     btn.addEventListener('click', () => setMode(btn.dataset.navMode));
   });
 
+  signInBtn?.addEventListener('click', () => {
+    void handleGlobalSignIn();
+  });
+
   ctaBtn.addEventListener('click', () => {
     setMode('speedrun', { openRaceModal: true, openRaceTab: 'join' });
   });
 
   onGlobalAuthChange((user) => {
     currentUser = user;
+    syncHeaderControls();
     if (activeSpeedrunCtrl) {
       activeSpeedrunCtrl.onAuthChanged?.(user);
     }

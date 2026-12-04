@@ -17,16 +17,10 @@ export function renderLeaderboardView(
     onRefresh,
     onStartSpeedrun,
     compact = false,
-    scope = 'global',
-    onScopeChange,
     isLoading = false,
     error = null,
-    currentUser = null,
-    onSignIn,
-    onSignOut,
   }
 ) {
-  const isGlobal = scope !== 'local';
   const visibleEntries = compact ? entries.slice(0, 5) : entries.slice(0, 20);
 
   let bodyHtml = '';
@@ -47,14 +41,10 @@ export function renderLeaderboardView(
       <div class="leaderboard-empty">
         ${ICONS.trophy('#60A5FA')}
         <p class="mt-2 font-display" style="margin:0.375rem 0 0;font-size:0.875rem;font-weight:700;color:#0B2545;">
-          ${isGlobal ? 'No global speedrun times recorded yet' : 'No local speedrun times recorded yet'}
+          No global speedrun times recorded yet
         </p>
         <p style="margin:0.25rem 0 0;max-width:24rem;font-size:0.75rem;color:#3B5978;">
-          ${
-            isGlobal
-              ? 'Complete a 5-phrase, 80-letter speedrun challenge and submit your score to claim #1 worldwide.'
-              : 'Complete a 5-phrase speedrun challenge to claim the #1 spot in this browser.'
-          }
+          Complete a 5-phrase, 80-letter speedrun while signed in with Google to claim #1 worldwide.
         </p>
       </div>
     `;
@@ -103,20 +93,7 @@ export function renderLeaderboardView(
     `;
   }
 
-  const titleText = isGlobal
-    ? compact
-      ? 'Global Top Times'
-      : 'Global Speedrun Leaderboard'
-    : compact
-      ? 'Local Top Times'
-      : 'Local Speedrun Leaderboard';
-
-  const authBtnHtml =
-    !compact && isGlobal && (onSignIn || onSignOut)
-      ? currentUser
-        ? `<button type="button" class="soft-btn" data-lb-signout title="${escapeHtml(currentUser.displayName || 'Signed in')}">Sign Out</button>`
-        : `<button type="button" class="soft-btn" data-lb-signin>Sign in with Google</button>`
-      : '';
+  const titleText = compact ? 'Global Top Times' : 'Global Speedrun Leaderboard';
 
   container.innerHTML = `
     <section aria-label="Global Speedrun Leaderboard" class="game-card leaderboard-card">
@@ -128,31 +105,6 @@ export function renderLeaderboardView(
           </p>
         </div>
         <div class="leaderboard-actions">
-          ${
-            onScopeChange
-              ? `
-            <div class="leaderboard-scope-group" role="group" aria-label="Leaderboard scope">
-              <button
-                type="button"
-                class="leaderboard-scope-btn ${isGlobal ? 'is-active' : ''}"
-                data-lb-scope="global"
-                aria-pressed="${isGlobal ? 'true' : 'false'}"
-              >
-                Global
-              </button>
-              <button
-                type="button"
-                class="leaderboard-scope-btn ${!isGlobal ? 'is-active' : ''}"
-                data-lb-scope="local"
-                aria-pressed="${!isGlobal ? 'true' : 'false'}"
-              >
-                Local
-              </button>
-            </div>
-          `
-              : ''
-          }
-          ${authBtnHtml}
           <button type="button" class="soft-btn" data-lb-refresh ${isLoading ? 'disabled' : ''}>
             ${ICONS.refreshCw(isLoading ? 'icon icon-spin' : 'icon')}
             <span>Refresh</span>
@@ -165,7 +117,7 @@ export function renderLeaderboardView(
         </div>
       </div>
       ${
-        error && isGlobal
+        error
           ? `<div class="leaderboard-error-note" role="status">${escapeHtml(error)}</div>`
           : ''
       }
@@ -173,13 +125,6 @@ export function renderLeaderboardView(
     </section>
   `;
 
-  container.querySelectorAll('[data-lb-scope]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      onScopeChange?.(btn.dataset.lbScope);
-    });
-  });
-  container.querySelector('[data-lb-signin]')?.addEventListener('click', () => onSignIn?.());
-  container.querySelector('[data-lb-signout]')?.addEventListener('click', () => onSignOut?.());
   container.querySelector('[data-lb-refresh]')?.addEventListener('click', () => onRefresh?.());
   container.querySelector('[data-lb-start]')?.addEventListener('click', () => onStartSpeedrun?.());
 }

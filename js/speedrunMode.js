@@ -9,7 +9,11 @@ import {
   validateSpeedrunPhrases,
 } from './a1z26.js';
 import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
-import { getCurrentGlobalUser, submitGlobalLeaderboardScore } from './globalLeaderboard.js';
+import {
+  extractGoogleFirstName,
+  getCurrentGlobalUser,
+  submitGlobalLeaderboardScore,
+} from './globalLeaderboard.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
 import {
@@ -21,11 +25,7 @@ import {
   validateRemoteRacePhrases,
 } from './raceClient.js';
 import { playFeedbackTone } from './sound.js';
-import {
-  loadPlayerName,
-  saveLeaderboardScore,
-  savePlayerName,
-} from './storage.js';
+import { loadPlayerName, savePlayerName } from './storage.js';
 import { generateSpeedrunSession } from './wordGenerator.js';
 
 function isEditableTextTarget(target) {
@@ -68,7 +68,6 @@ export function mountSpeedrunMode(
   container,
   {
     getLeaderboardState,
-    onLeaderboardScopeChange,
     onRefreshLeaderboard,
     onLeaderboardUpdated,
     autoStart = false,
@@ -109,9 +108,8 @@ export function mountSpeedrunMode(
     soloCountdownSeconds: 3,
     isSubmittingGlobal: false,
     saveError: null,
-    saveNotice: null,
     savedRank: null,
-    savedScope: null,
+    savedPlayerName: null,
     savedEntryId: null,
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, opponent, hostAlert }
   };
@@ -511,7 +509,6 @@ export function mountSpeedrunMode(
     if (!showLeaderboard) return;
 
     const lb = getLeaderboardState?.() || {
-      scope: 'global',
       entries: [],
       isLoading: false,
       error: null,
@@ -521,11 +518,8 @@ export function mountSpeedrunMode(
     renderLeaderboardView(el.leaderboardSlot, {
       entries: lb.entries,
       highlightEntryId: state.savedEntryId,
-      scope: lb.scope,
-      onScopeChange: (nextScope) => onLeaderboardScopeChange?.(nextScope),
       isLoading: lb.isLoading,
       error: lb.error,
-      currentUser: lb.currentUser,
       onRefresh: () => onRefreshLeaderboard?.(),
       compact: true,
     });
@@ -1323,7 +1317,71 @@ export function mountSpeedrunMode(
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
       const currentUser = getCurrentGlobalUser();
-      const savedScopeLabel = state.savedScope === 'local' ? 'Local Leaderboard' : 'Global Leaderboard';
+      const lockedFirstName = currentUser ? extractGoogleFirstName(currentUser) : null;
+
+      let saveBoxHtml = '';
+      if (state.savedRank !== null) {
+        saveBoxHtml = `
+          <div class="save-score-box is-saved" data-sr-saved-box>
+            <div class="saved-badge-row">
+              ${ICONS.trophy()}
+              <span>Saved to Global Leaderboard as <strong>${escapeHtml(state.savedPlayerName || lockedFirstName || 'Player')}</strong> · Rank #${state.savedRank}</span>
+            </div>
+          </div>
+        `;
+      } else if (state.isSubmittingGlobal) {
+        saveBoxHtml = `
+          <div class="save-score-box" data-sr-saving-box>
+            <div class="saved-badge-row" style="color:#1D4ED8;">
+              ${ICONS.refreshCw('icon icon-spin')}
+              <span>${
+                lockedFirstName
+                  ? `Saving globally as ${escapeHtml(lockedFirstName)}…`
+                  : 'Signing in with Google and saving globally…'
+              }</span>
+            </div>
+          </div>
+        `;
+      } else if (currentUser && lockedFirstName) {
+        saveBoxHtml = `
+          <div class="save-score-box" data-sr-retry-box>
+            <div class="control-label">Global Leaderboard Player (Non-Editable)</div>
+            <div class="save-locked-row">
+              <div class="save-locked-player" data-testid="locked-google-player-name">
+                ${ICONS.trophy('#2563EB')}
+                <span>${escapeHtml(lockedFirstName)}</span>
+              </div>
+              <button type="button" class="primary-btn" data-sr-retry-global>
+                Retry Global Save
+              </button>
+            </div>
+            ${
+              state.saveError
+                ? `<p style="margin:0.375rem 0 0;font-size:0.75rem;font-weight:600;color:#DC2626;">${escapeHtml(state.saveError)}</p>`
+                : ''
+            }
+          </div>
+        `;
+      } else {
+        saveBoxHtml = `
+          <div class="save-score-box" data-sr-auth-gate>
+            <div class="control-label">Sign in with Google to enter this time</div>
+            <p class="save-gate-copy">
+              All speedrun times (Solo &amp; 1v1) are saved globally using your Google account&rsquo;s first name and cannot be edited or saved locally.
+            </p>
+            <div class="save-gate-actions">
+              <button type="button" class="primary-btn" data-sr-signin-submit>
+                Sign in with Google to Submit
+              </button>
+            </div>
+            ${
+              state.saveError
+                ? `<p style="margin:0.375rem 0 0;font-size:0.75rem;font-weight:600;color:#DC2626;">${escapeHtml(state.saveError)}</p>`
+                : ''
+            }
+          </div>
+        `;
+      }
 
       el.body.innerHTML = `
         <div class="completed-wrap">
@@ -1353,66 +1411,7 @@ export function mountSpeedrunMode(
                 </div>
               </div>
 
-              ${
-                state.savedRank !== null
-                  ? `
-                <div class="save-score-box is-saved">
-                  <div class="saved-badge-row">
-                    ${ICONS.trophy()}
-                    <span>Saved to ${savedScopeLabel} at Rank #${state.savedRank}</span>
-                  </div>
-                  ${
-                    state.saveNotice
-                      ? `<p style="margin:0.3125rem 0 0;font-size:0.75rem;font-weight:500;color:#1E3A5F;">${escapeHtml(state.saveNotice)}</p>`
-                      : ''
-                  }
-                </div>
-              `
-                  : `
-                <form class="save-score-box" data-sr-save-form>
-                  <label for="leaderboard-player-name" class="control-label">
-                    Save your time to the Global Leaderboard
-                  </label>
-                  <div class="save-form-row">
-                    <input
-                      id="leaderboard-player-name"
-                      type="text"
-                      maxlength="24"
-                      value="${escapeHtml(state.playerName)}"
-                      placeholder="Enter player name or handle"
-                      class="text-input"
-                      ${state.isSubmittingGlobal ? 'disabled' : ''}
-                    />
-                    <button type="submit" class="primary-btn" data-sr-save-global ${state.isSubmittingGlobal ? 'disabled' : ''}>
-                      ${
-                        state.isSubmittingGlobal
-                          ? 'Saving…'
-                          : currentUser
-                            ? 'Save Global Score'
-                            : 'Sign in & Save Global'
-                      }
-                    </button>
-                  </div>
-                  <div class="save-local-row">
-                    <span class="save-local-hint">
-                      ${
-                        currentUser
-                          ? `Signed in as ${escapeHtml(currentUser.displayName || 'Google Racer')}`
-                          : 'Google Sign-In prevents fake scores on the global board.'
-                      }
-                    </span>
-                    <button type="button" class="text-link-btn" data-sr-save-local ${state.isSubmittingGlobal ? 'disabled' : ''}>
-                      Save Locally Only
-                    </button>
-                  </div>
-                  ${
-                    state.saveError
-                      ? `<p style="margin:0.375rem 0 0;font-size:0.75rem;font-weight:600;color:#DC2626;">${escapeHtml(state.saveError)}</p>`
-                      : ''
-                  }
-                </form>
-              `
-              }
+              ${saveBoxHtml}
 
               <div style="margin-top:0.625rem;display:flex;flex-wrap:wrap;gap:0.5rem;">
                 ${
@@ -1487,97 +1486,59 @@ export function mountSpeedrunMode(
         abortRun();
       });
 
-      const saveForm = el.body.querySelector('[data-sr-save-form]');
-      const nameInput = el.body.querySelector('#leaderboard-player-name');
-      nameInput?.addEventListener('input', (e) => {
-        state.playerName = e.target.value;
+      el.body.querySelector('[data-sr-signin-submit]')?.addEventListener('click', () => {
+        void saveCompletedScoreGlobally();
       });
 
-      el.body.querySelector('[data-sr-save-local]')?.addEventListener('click', () => {
-        if (!state.session || state.savedRank !== null || state.isSubmittingGlobal) return;
-        const trimmed = state.playerName.trim();
-        if (!trimmed) {
-          state.saveError = 'Please enter your player name before saving.';
-          renderStageBody();
-          return;
-        }
-        savePlayerName(trimmed);
-        try {
-          const localRes = saveLeaderboardScore({
-            playerName: trimmed,
-            elapsedMs: Math.round(state.elapsedMs),
-            accuracy: accuracyPct,
-            totalChars,
-          });
-          state.savedRank = localRes.rank;
-          state.savedEntryId = localRes.entry.id;
-          state.savedScope = 'local';
-          state.saveError = null;
-          state.saveNotice = null;
-          onLeaderboardUpdated?.({
-            localEntries: localRes.entries,
-            newId: localRes.entry.id,
-            scope: 'local',
-          });
-          renderStageBody();
-        } catch (err) {
-          state.saveError = err instanceof Error ? err.message : 'Failed to save local score.';
-          renderStageBody();
-        }
+      el.body.querySelector('[data-sr-retry-global]')?.addEventListener('click', () => {
+        void saveCompletedScoreGlobally();
       });
+    }
+  }
 
-      saveForm?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (!state.session || state.savedRank !== null || state.isSubmittingGlobal) return;
-        const trimmed = state.playerName.trim();
-        if (!trimmed) {
-          state.saveError = 'Please enter your player name before saving.';
-          renderStageBody();
-          return;
-        }
-        savePlayerName(trimmed);
-        state.isSubmittingGlobal = true;
-        state.saveError = null;
-        renderStageBody();
+  async function saveCompletedScoreGlobally() {
+    if (
+      destroyed ||
+      state.stage !== 'COMPLETED' ||
+      !state.session ||
+      state.savedRank !== null ||
+      state.isSubmittingGlobal
+    ) {
+      return;
+    }
 
-        try {
-          const globalRes = await submitGlobalLeaderboardScore({
-            playerName: trimmed,
-            elapsedMs: Math.round(state.elapsedMs),
-            accuracy: accuracyPct,
-            totalLetters: totalChars,
-            mode: state.raceMode,
-          });
-          const localRes = saveLeaderboardScore({
-            playerName: trimmed,
-            elapsedMs: Math.round(state.elapsedMs),
-            accuracy: accuracyPct,
-            totalChars,
-          });
-          if (destroyed) return;
-          state.isSubmittingGlobal = false;
-          state.savedRank = globalRes.rank;
-          state.savedEntryId = globalRes.entry.id;
-          state.savedScope = 'global';
-          state.saveError = null;
-          state.saveNotice = null;
-          onLeaderboardUpdated?.({
-            globalEntries: globalRes.entries,
-            localEntries: localRes.entries,
-            newId: globalRes.entry.id,
-            scope: 'global',
-          });
-          renderStageBody();
-        } catch (err) {
-          if (destroyed) return;
-          state.isSubmittingGlobal = false;
-          state.saveError =
-            err instanceof Error
-              ? err.message
-              : 'Could not save to global leaderboard. You can retry or click Save Locally Only.';
-          renderStageBody();
-        }
+    const totalChars = getSessionTotalLetters();
+    const accuracyPct = getAccuracyPct();
+    state.isSubmittingGlobal = true;
+    state.saveError = null;
+    renderStageBody();
+
+    try {
+      const globalRes = await submitGlobalLeaderboardScore({
+        elapsedMs: Math.round(state.elapsedMs),
+        accuracy: accuracyPct,
+        totalLetters: totalChars,
+        mode: state.raceMode,
       });
+      if (destroyed) return;
+      state.isSubmittingGlobal = false;
+      state.savedRank = globalRes.rank;
+      state.savedEntryId = globalRes.entry.id;
+      state.savedPlayerName = globalRes.entry.playerName;
+      state.saveError = null;
+      onLeaderboardUpdated?.({
+        globalEntries: globalRes.entries,
+        newId: globalRes.entry.id,
+      });
+      renderStageBody();
+    } catch (err) {
+      if (destroyed) return;
+      state.isSubmittingGlobal = false;
+      state.saveError =
+        err instanceof Error
+          ? err.message
+          : 'Could not save to the global leaderboard. Please sign in and retry.';
+      renderStageBody();
     }
   }
 
@@ -1600,10 +1561,9 @@ export function mountSpeedrunMode(
     state.soloCountdownSeconds = 3;
     state.isSubmittingGlobal = false;
     state.savedRank = null;
-    state.savedScope = null;
+    state.savedPlayerName = null;
     state.savedEntryId = null;
     state.saveError = null;
-    state.saveNotice = null;
   }
 
   function startSoloCountdown(countdownMs = 3000) {
@@ -2211,6 +2171,9 @@ export function mountSpeedrunMode(
             });
           }
           renderStageBody();
+          if (getCurrentGlobalUser()) {
+            void saveCompletedScoreGlobally();
+          }
         }
       } else {
         if (key !== 'Backspace') {
@@ -2279,9 +2242,13 @@ export function mountSpeedrunMode(
     refreshLeaderboard: () => {
       renderLeaderboardSection();
     },
-    onAuthChanged: () => {
-      if (state.stage === 'COMPLETED' && state.savedRank === null) {
-        renderStageBody();
+    onAuthChanged: (user) => {
+      if (state.stage === 'COMPLETED') {
+        if (user && state.savedRank === null && !state.isSubmittingGlobal) {
+          void saveCompletedScoreGlobally();
+        } else {
+          renderStageBody();
+        }
       } else {
         renderLeaderboardSection();
       }
