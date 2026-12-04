@@ -1,0 +1,317 @@
+import { SPEEDRUN_TOTAL_LETTERS } from './a1z26.js';
+
+const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+const FIREBASE_FIRESTORE_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+const LEADERBOARD_COLLECTION = 'leaderboard_entries';
+
+export const OperationType = Object.freeze({
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+});
+
+let cachedRuntimePromise = null;
+let cachedAuthUser = null;
+const authListeners = new Set();
+
+export function sanitizeLeaderboardPayload({
+  uid,
+  playerName,
+  elapsedMs,
+  accuracy,
+  totalLetters = SPEEDRUN_TOTAL_LETTERS,
+  mode = 'solo',
+}) {
+  const cleanUid = String(uid ?? '').trim().slice(0, 128);
+  if (!cleanUid) {
+    throw new Error('Sign in with Google to post to the global leaderboard.');
+  }
+
+  const cleanName = String(playerName ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 24);
+  if (!cleanName) {
+    throw new Error('Please enter your player name before saving.');
+  }
+
+  const cleanElapsed = Math.round(Number(elapsedMs));
+  if (!Number.isFinite(cleanElapsed) || cleanElapsed < 100 || cleanElapsed > 3600000) {
+    throw new Error('Invalid speedrun time.');
+  }
+
+  const cleanTotalLetters = Math.round(Number(totalLetters));
+  if (cleanTotalLetters !== SPEEDRUN_TOTAL_LETTERS) {
+    throw new Error(`Global leaderboard requires an exact ${SPEEDRUN_TOTAL_LETTERS}-letter speedrun.`);
+  }
+
+  const rawAccuracy = Number(accuracy);
+  const cleanAccuracy = Number.isFinite(rawAccuracy)
+    ? Math.max(1, Math.min(100, Math.round(rawAccuracy * 10) / 10))
+    : 100;
+  const charsPerSec = Math.max(
+    0.01,
+    Math.min(100, Math.round((cleanTotalLetters / (cleanElapsed / 1000)) * 100) / 100)
+  );
+  const cleanMode = mode === 'room' ? 'room' : 'solo';
+
+  return {
+    uid: cleanUid,
+    playerName: cleanName,
+    elapsedMs: cleanElapsed,
+    accuracy: cleanAccuracy,
+    charsPerSec,
+    totalLetters: SPEEDRUN_TOTAL_LETTERS,
+    mode: cleanMode,
+    isPublic: true,
+  };
+}
+
+function handleFirestoreError(error, operationType, path, auth) {
+  const user = auth?.currentUser;
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: user?.uid ?? null,
+      email: user?.email ?? null,
+      emailVerified: user?.emailVerified ?? null,
+      isAnonymous: user?.isAnonymous ?? null,
+      tenantId: user?.tenantId ?? null,
+      providerInfo:
+        user?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+function notifyAuthListeners(user) {
+  cachedAuthUser = user
+    ? {
+        uid: user.uid,
+        displayName: user.displayName || '',
+        emailVerified: Boolean(user.emailVerified),
+      }
+    : null;
+  for (const listener of authListeners) {
+    try {
+      listener(cachedAuthUser);
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+async function getFirebaseRuntime() {
+  if (!cachedRuntimePromise) {
+    cachedRuntimePromise = (async () => {
+      const res = await fetch('./firebase-applet-config.json', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error('Firebase configuration file (firebase-applet-config.json) not found.');
+      }
+      const config = await res.json();
+      if (!config?.projectId || !config?.apiKey || !config?.appId) {
+        throw new Error('Incomplete Firebase configuration.');
+      }
+
+      const [appMod, authMod, firestoreMod] = await Promise.all([
+        import(FIREBASE_APP_CDN),
+        import(FIREBASE_AUTH_CDN),
+        import(FIREBASE_FIRESTORE_CDN),
+      ]);
+
+      const app =
+        appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp(config);
+      const auth = authMod.getAuth(app);
+      const db = config.firestoreDatabaseId
+        ? firestoreMod.getFirestore(app, config.firestoreDatabaseId)
+        : firestoreMod.getFirestore(app);
+
+      authMod.onAuthStateChanged(auth, (user) => {
+        notifyAuthListeners(user);
+      });
+
+      // Validate Firestore connectivity at startup
+      try {
+        await firestoreMod.getDocFromServer(firestoreMod.doc(db, 'test', 'connection'));
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('the client is offline')) {
+          console.error('Please check your Firebase configuration.');
+        }
+      }
+
+      return { app, auth, db, config, authMod, firestoreMod };
+    })().catch((err) => {
+      cachedRuntimePromise = null;
+      throw err;
+    });
+  }
+  return cachedRuntimePromise;
+}
+
+export async function initGlobalLeaderboard() {
+  try {
+    await getFirebaseRuntime();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getCurrentGlobalUser() {
+  return cachedAuthUser;
+}
+
+export function onGlobalAuthChange(listener) {
+  if (typeof listener !== 'function') return () => {};
+  authListeners.add(listener);
+  listener(cachedAuthUser);
+  return () => {
+    authListeners.delete(listener);
+  };
+}
+
+export async function signInWithGoogleForLeaderboard() {
+  const { auth, authMod } = await getFirebaseRuntime();
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const cred = await authMod.signInWithPopup(auth, provider);
+    notifyAuthListeners(cred.user);
+    return cachedAuthUser;
+  } catch (err) {
+    const code = err?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Add "${host}" to Firebase Console -> Authentication -> Settings -> Authorized domains to enable Google Sign-In on GitHub Pages.`
+      );
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google sign-in was cancelled.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Sign-in popup was blocked by your browser. Allow popups and try again.');
+    }
+    throw err instanceof Error ? err : new Error('Google sign-in failed.');
+  }
+}
+
+export async function signOutFromLeaderboard() {
+  const { auth, authMod } = await getFirebaseRuntime();
+  await authMod.signOut(auth);
+  notifyAuthListeners(null);
+}
+
+function normalizeDocEntry(docSnap) {
+  const data = docSnap.data() || {};
+  let createdAtIso = new Date().toISOString();
+  if (data.createdAt && typeof data.createdAt.toDate === 'function') {
+    createdAtIso = data.createdAt.toDate().toISOString();
+  } else if (typeof data.createdAt === 'string') {
+    createdAtIso = data.createdAt;
+  }
+  return {
+    id: docSnap.id,
+    uid: String(data.uid || ''),
+    playerName: String(data.playerName || 'Player'),
+    elapsedMs: Number(data.elapsedMs) || 0,
+    accuracy: Number(data.accuracy) || 100,
+    charsPerSec: Number(data.charsPerSec) || 0,
+    totalChars: Number(data.totalLetters) || SPEEDRUN_TOTAL_LETTERS,
+    totalLetters: Number(data.totalLetters) || SPEEDRUN_TOTAL_LETTERS,
+    mode: data.mode === 'room' ? 'room' : 'solo',
+    createdAt: createdAtIso,
+  };
+}
+
+export async function fetchGlobalLeaderboardEntries(maxEntries = 50) {
+  const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  try {
+    const q = firestoreMod.query(
+      firestoreMod.collection(db, LEADERBOARD_COLLECTION),
+      firestoreMod.where('isPublic', '==', true),
+      firestoreMod.limit(300)
+    );
+    const snap = await firestoreMod.getDocs(q);
+    const entries = snap.docs
+      .map(normalizeDocEntry)
+      .filter((e) => e.elapsedMs >= 100 && e.totalLetters === SPEEDRUN_TOTAL_LETTERS)
+      .sort((a, b) => a.elapsedMs - b.elapsedMs)
+      .slice(0, maxEntries);
+    return entries;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, LEADERBOARD_COLLECTION, auth);
+    return [];
+  }
+}
+
+function makeFirestoreEntryId() {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `run_${Date.now().toString(36)}_${randomPart}`;
+}
+
+export async function submitGlobalLeaderboardScore({
+  playerName,
+  elapsedMs,
+  accuracy,
+  totalLetters = SPEEDRUN_TOTAL_LETTERS,
+  mode = 'solo',
+}) {
+  const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  if (!auth.currentUser) {
+    await signInWithGoogleForLeaderboard();
+  }
+  if (!auth.currentUser) {
+    throw new Error('Google sign-in is required to submit to the global leaderboard.');
+  }
+
+  const payload = sanitizeLeaderboardPayload({
+    uid: auth.currentUser.uid,
+    playerName,
+    elapsedMs,
+    accuracy,
+    totalLetters,
+    mode,
+  });
+
+  const entryId = makeFirestoreEntryId();
+  const docPath = `${LEADERBOARD_COLLECTION}/${entryId}`;
+  try {
+    await firestoreMod.setDoc(firestoreMod.doc(db, LEADERBOARD_COLLECTION, entryId), {
+      ...payload,
+      createdAt: firestoreMod.serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath, auth);
+  }
+
+  const entries = await fetchGlobalLeaderboardEntries(50);
+  const rankIdx = entries.findIndex((item) => item.id === entryId);
+  const rank = rankIdx >= 0 ? rankIdx + 1 : entries.length + 1;
+  const savedEntry =
+    entries.find((item) => item.id === entryId) || {
+      id: entryId,
+      ...payload,
+      totalChars: payload.totalLetters,
+      createdAt: new Date().toISOString(),
+    };
+
+  return {
+    entry: savedEntry,
+    rank,
+    entries,
+  };
+}

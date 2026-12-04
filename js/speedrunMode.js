@@ -1,5 +1,6 @@
 import {
   SPEEDRUN_PHRASE_COUNT,
+  SPEEDRUN_TOTAL_LETTERS,
   countPhraseLetters,
   countSessionLetters,
   evaluateArcadeKeystroke,
@@ -8,6 +9,7 @@ import {
   validateSpeedrunPhrases,
 } from './a1z26.js';
 import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
+import { getCurrentGlobalUser, submitGlobalLeaderboardScore } from './globalLeaderboard.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
 import {
@@ -65,18 +67,28 @@ function createEmptyOpponent(id, name) {
 export function mountSpeedrunMode(
   container,
   {
-    getLeaderboard,
+    getLeaderboardState,
+    onLeaderboardScopeChange,
     onRefreshLeaderboard,
     onLeaderboardUpdated,
     autoStart = false,
     initialRoomCode = '',
+    openRaceModal = false,
+    openRaceTab = null,
     onActiveChange,
+    onFocusModeChange,
   }
 ) {
   const cleanInitialRoom = normalizeRoomCode(initialRoomCode);
+  const initialTab =
+    cleanInitialRoom.length >= 4
+      ? 'join'
+      : openRaceTab === 'join' || openRaceTab === 'create'
+        ? openRaceTab
+        : 'create';
 
   const state = {
-    // 'IDLE' | 'LOADING' | 'READY' | 'RUNNING' | 'COMPLETED' | 'ROOM_CONNECTING' | 'ROOM_LOBBY' | 'ROOM_COUNTDOWN'
+    // 'IDLE' | 'LOADING' | 'READY' | 'SOLO_COUNTDOWN' | 'RUNNING' | 'COMPLETED' | 'ROOM_CONNECTING' | 'ROOM_LOBBY' | 'ROOM_COUNTDOWN'
     stage: 'IDLE',
     raceMode: 'solo', // 'solo' | 'room'
     genError: null,
@@ -92,10 +104,14 @@ export function mountSpeedrunMode(
     rejectionSeq: 0,
     playerName: loadPlayerName(),
     joinCodeInput: cleanInitialRoom,
-    raceModalOpen: false,
-    raceModalTab: cleanInitialRoom.length >= 4 ? 'join' : 'create',
+    raceModalOpen: cleanInitialRoom.length >= 4 ? false : Boolean(openRaceModal),
+    raceModalTab: initialTab,
+    soloCountdownSeconds: 3,
+    isSubmittingGlobal: false,
     saveError: null,
+    saveNotice: null,
     savedRank: null,
+    savedScope: null,
     savedEntryId: null,
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, opponent, hostAlert }
   };
@@ -113,6 +129,7 @@ export function mountSpeedrunMode(
   let joinRetryTimer = null;
   let presenceCheckTimer = null;
   let countdownInterval = null;
+  let soloCountdownInterval = null;
   let copiedResetTimer = null;
   let progressThrottleTimer = null;
   let lastProgressSentAt = 0;
@@ -130,7 +147,7 @@ export function mountSpeedrunMode(
       <section aria-label="Speedrun Challenge Arena" class="game-card speedrun-arena is-compact" data-sr-arena>
         <div class="stopwatch-header" data-sr-stopwatch-header></div>
         <div aria-label="Phrase progress" data-testid="speedrun-progress-bars" class="speedrun-progress-bars hidden" data-sr-bars></div>
-        <div data-sr-body style="display:flex;flex:1 1 0%;min-height:0;flex-direction:column;"></div>
+        <div class="speedrun-body-host" data-sr-body></div>
       </section>
       <div class="speedrun-leaderboard-slot" data-sr-leaderboard></div>
     </div>
@@ -144,14 +161,30 @@ export function mountSpeedrunMode(
     leaderboardSlot: container.querySelector('[data-sr-leaderboard]'),
   };
 
+  function syncFocusAndActive() {
+    const s = state.stage;
+    const active =
+      s === 'LOADING' ||
+      s === 'READY' ||
+      s === 'SOLO_COUNTDOWN' ||
+      s === 'RUNNING' ||
+      s === 'ROOM_COUNTDOWN';
+    const focus =
+      s === 'LOADING' ||
+      s === 'READY' ||
+      s === 'SOLO_COUNTDOWN' ||
+      s === 'RUNNING' ||
+      s === 'ROOM_CONNECTING' ||
+      s === 'ROOM_LOBBY' ||
+      s === 'ROOM_COUNTDOWN' ||
+      (s === 'IDLE' && state.raceModalOpen);
+    onActiveChange?.(active);
+    onFocusModeChange?.(focus);
+  }
+
   function setStage(nextStage) {
     state.stage = nextStage;
-    const active =
-      nextStage === 'LOADING' ||
-      nextStage === 'READY' ||
-      nextStage === 'RUNNING' ||
-      nextStage === 'ROOM_COUNTDOWN';
-    onActiveChange?.(active);
+    syncFocusAndActive();
   }
 
   function stopTimerLoop() {
@@ -181,6 +214,13 @@ export function mountSpeedrunMode(
       rejectionTimer = null;
     }
     state.rejection = null;
+  }
+
+  function clearSoloTimers() {
+    if (soloCountdownInterval !== null) {
+      window.clearInterval(soloCountdownInterval);
+      soloCountdownInterval = null;
+    }
   }
 
   function clearRoomTimers() {
@@ -229,7 +269,7 @@ export function mountSpeedrunMode(
     rejectionTimer = window.setTimeout(() => {
       state.rejection = null;
       rejectionTimer = null;
-      if (!destroyed && (state.stage === 'READY' || state.stage === 'RUNNING')) {
+      if (!destroyed && state.stage === 'RUNNING') {
         updateActiveBoard();
       }
     }, 380);
@@ -349,12 +389,14 @@ export function mountSpeedrunMode(
   function renderHeaderAndBars() {
     const isSessionActive =
       state.stage === 'READY' ||
+      state.stage === 'SOLO_COUNTDOWN' ||
       state.stage === 'RUNNING' ||
       state.stage === 'COMPLETED' ||
       state.stage === 'ROOM_COUNTDOWN';
     const isExpandedStage =
       state.stage === 'LOADING' ||
       state.stage === 'READY' ||
+      state.stage === 'SOLO_COUNTDOWN' ||
       state.stage === 'RUNNING' ||
       state.stage === 'ROOM_CONNECTING' ||
       state.stage === 'ROOM_LOBBY' ||
@@ -365,7 +407,7 @@ export function mountSpeedrunMode(
 
     const statusText =
       state.stage === 'IDLE'
-        ? 'Stopwatch starts on first pressed letter'
+        ? 'Solo 3s countdown or 1v1 live race'
         : state.stage === 'LOADING'
           ? `Preparing ${SPEEDRUN_PHRASE_COUNT}-phrase run…`
           : state.stage === 'ROOM_CONNECTING'
@@ -375,12 +417,14 @@ export function mountSpeedrunMode(
               : state.stage === 'ROOM_COUNTDOWN'
                 ? `Race starting in ${state.room?.countdownSeconds ?? 3}…`
                 : state.stage === 'READY'
-                  ? 'Armed · Press first letter key to start clock'
-                  : state.stage === 'RUNNING'
-                    ? state.raceMode === 'room'
-                      ? '1v1 Live Race active'
-                      : 'Clock running'
-                    : 'Run complete';
+                  ? 'Confirm readiness to start countdown'
+                  : state.stage === 'SOLO_COUNTDOWN'
+                    ? `Starting in ${state.soloCountdownSeconds}…`
+                    : state.stage === 'RUNNING'
+                      ? state.raceMode === 'room'
+                        ? '1v1 Live Race active'
+                        : 'Clock running'
+                      : 'Run complete';
 
     const canLeaveRoom =
       state.raceMode === 'room' &&
@@ -437,7 +481,7 @@ export function mountSpeedrunMode(
       abortRun();
     });
 
-    if ((state.stage === 'READY' || state.stage === 'RUNNING') && state.session) {
+    if (state.stage === 'RUNNING' && state.session) {
       const newlyDoneIdx = state.phraseIndex > lastProgressPhraseIdx ? state.phraseIndex - 1 : -1;
       lastProgressPhraseIdx = state.phraseIndex;
       el.bars.classList.remove('hidden');
@@ -466,9 +510,22 @@ export function mountSpeedrunMode(
     el.leaderboardSlot.classList.toggle('hidden', !showLeaderboard);
     if (!showLeaderboard) return;
 
+    const lb = getLeaderboardState?.() || {
+      scope: 'global',
+      entries: [],
+      isLoading: false,
+      error: null,
+      currentUser: null,
+    };
+
     renderLeaderboardView(el.leaderboardSlot, {
-      entries: getLeaderboard(),
+      entries: lb.entries,
       highlightEntryId: state.savedEntryId,
+      scope: lb.scope,
+      onScopeChange: (nextScope) => onLeaderboardScopeChange?.(nextScope),
+      isLoading: lb.isLoading,
+      error: lb.error,
+      currentUser: lb.currentUser,
       onRefresh: () => onRefreshLeaderboard?.(),
       compact: true,
     });
@@ -602,17 +659,17 @@ export function mountSpeedrunMode(
         </div>
       </div>
     `;
-      if (outcome === 'win') {
-        const winKey = `win:${state.room.raceId || state.session?.runId || ''}`;
-        if (lastCelebratedRunKey !== winKey) {
-          lastCelebratedRunKey = winKey;
-          spawnSparkBurst(vsSlot.querySelector('.race-result-banner') || vsSlot, 10);
-        }
+    if (outcome === 'win') {
+      const winKey = `win:${state.room.raceId || state.session?.runId || ''}`;
+      if (lastCelebratedRunKey !== winKey) {
+        lastCelebratedRunKey = winKey;
+        spawnSparkBurst(vsSlot.querySelector('.race-result-banner') || vsSlot, 10);
       }
+    }
   }
 
   function updateActiveBoard() {
-    if (!state.session || (state.stage !== 'READY' && state.stage !== 'RUNNING')) return;
+    if (!state.session || state.stage !== 'RUNNING') return;
     const currentPhrase = state.session.phrases[state.phraseIndex];
     if (!currentPhrase || !activeBoardCtrl) return;
 
@@ -640,11 +697,7 @@ export function mountSpeedrunMode(
         liveStatusEl.innerHTML =
           '<span class="animate-status-pop" style="display:inline-block;color:#1D4ED8;">Word complete · Press Spacebar for next word</span>';
       } else {
-        liveStatusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${
-          state.stage === 'READY'
-            ? 'Press the first letter key to start the stopwatch…'
-            : `${state.matchedInput.length} / ${currentPhrase.plain.length} matched`
-        }</span>`;
+        liveStatusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${state.matchedInput.length} / ${currentPhrase.plain.length} matched</span>`;
       }
     }
     if (wordCountEl) {
@@ -673,7 +726,8 @@ export function mountSpeedrunMode(
   function closeRaceEntryModal({ restoreFocus = false } = {}) {
     if (!state.raceModalOpen) return;
     state.raceModalOpen = false;
-    renderRaceEntryModal();
+    syncFocusAndActive();
+    renderModals();
     const trigger = el.body.querySelector('[data-sr-live-race-btn]');
     if (trigger) {
       trigger.classList.remove('is-open');
@@ -682,12 +736,55 @@ export function mountSpeedrunMode(
     }
   }
 
-  function renderRaceEntryModal() {
+  function renderModals() {
     const modalRoot = document.getElementById('modal-root');
     if (!modalRoot) return;
 
+    if (state.stage === 'READY' && state.raceMode === 'solo') {
+      modalRoot.innerHTML = `
+        <div
+          id="sr-solo-ready-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sr-solo-ready-title"
+          class="modal-backdrop solo-ready-backdrop"
+          data-sr-solo-ready-backdrop
+        >
+          <div class="solo-ready-panel">
+            <div class="solo-ready-badge" aria-hidden="true">${ICONS.play()}</div>
+            <h2 id="sr-solo-ready-title" class="solo-ready-title">Solo 80-Letter Speedrun</h2>
+            <p class="solo-ready-text">
+              Solve ${SPEEDRUN_PHRASE_COUNT} A–Z cipher phrases totaling ${SPEEDRUN_TOTAL_LETTERS} letters. Pressing &ldquo;I&rsquo;m Ready!&rdquo; launches a 3-second countdown, then the board appears and the stopwatch begins immediately.
+            </p>
+            <div class="solo-ready-actions">
+              <button type="button" class="primary-btn solo-ready-btn" data-sr-solo-ready>
+                I'm Ready!
+              </button>
+              <button type="button" class="solo-ready-cancel-btn" data-sr-solo-cancel>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const readyBtn = modalRoot.querySelector('[data-sr-solo-ready]');
+      readyBtn?.addEventListener('click', (e) => {
+        if (e.detail > 0) e.currentTarget.blur();
+        startSoloCountdown();
+      });
+      modalRoot.querySelector('[data-sr-solo-cancel]')?.addEventListener('click', () => {
+        abortRun();
+      });
+      readyBtn?.focus();
+      return;
+    }
+
     if (!state.raceModalOpen || state.stage !== 'IDLE') {
-      if (modalRoot.querySelector('[data-sr-race-modal-backdrop]')) {
+      if (
+        modalRoot.querySelector('[data-sr-race-modal-backdrop]') ||
+        modalRoot.querySelector('[data-sr-solo-ready-backdrop]')
+      ) {
         modalRoot.innerHTML = '';
       }
       return;
@@ -875,7 +972,7 @@ export function mountSpeedrunMode(
         if (nextTab === state.raceModalTab) return;
         state.raceModalTab = nextTab;
         state.roomError = null;
-        renderRaceEntryModal();
+        renderModals();
       });
     });
 
@@ -906,7 +1003,7 @@ export function mountSpeedrunMode(
       const code = normalizeRoomCode(state.joinCodeInput);
       if (code.length < 4) {
         state.roomError = 'Enter a valid 4–6 character room code.';
-        renderRaceEntryModal();
+        renderModals();
         modalRoot.querySelector('[data-sr-join-code]')?.focus();
         return;
       }
@@ -981,7 +1078,8 @@ export function mountSpeedrunMode(
       el.body.querySelector('[data-sr-start]').addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
         state.raceModalOpen = false;
-        renderRaceEntryModal();
+        syncFocusAndActive();
+        renderModals();
         void generateSpeedrun();
       });
 
@@ -989,16 +1087,17 @@ export function mountSpeedrunMode(
       liveRaceBtn?.addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
         state.raceModalOpen = !state.raceModalOpen;
+        syncFocusAndActive();
         liveRaceBtn.classList.toggle('is-open', state.raceModalOpen);
         liveRaceBtn.setAttribute('aria-expanded', state.raceModalOpen ? 'true' : 'false');
-        renderRaceEntryModal();
+        renderModals();
       });
 
-      renderRaceEntryModal();
+      renderModals();
       return;
     }
 
-    renderRaceEntryModal();
+    renderModals();
 
     if (state.stage === 'LOADING') {
       activeBoardCtrl = null;
@@ -1007,6 +1106,31 @@ export function mountSpeedrunMode(
           ${ICONS.refreshCw('icon icon-spin')}
           <p class="loading-title">Generating ${SPEEDRUN_PHRASE_COUNT}-phrase 80-letter speedrun…</p>
           <p class="loading-sub">Verifying 15–20 letter drills, A–Z coverage in the first 4 phrases, and an exact 80-letter total</p>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.stage === 'READY') {
+      activeBoardCtrl = null;
+      el.body.innerHTML = `
+        <div class="loading-box">
+          <p class="loading-title">Speedrun Phrases Ready</p>
+          <p class="loading-sub">Confirm &ldquo;I&rsquo;m Ready!&rdquo; in the popup to begin your 3-second countdown</p>
+        </div>
+      `;
+      return;
+    }
+
+    if (state.stage === 'SOLO_COUNTDOWN') {
+      activeBoardCtrl = null;
+      el.body.innerHTML = `
+        <div class="loading-box">
+          <div class="countdown-num font-mono tabular-nums animate-countdown-pop" data-testid="race-countdown-value">
+            ${state.soloCountdownSeconds}
+          </div>
+          <p class="loading-title">Solo Speedrun Starting…</p>
+          <p class="loading-sub">${SPEEDRUN_PHRASE_COUNT} phrases · ${SPEEDRUN_TOTAL_LETTERS} letters · Hands on keys!</p>
         </div>
       `;
       return;
@@ -1160,7 +1284,7 @@ export function mountSpeedrunMode(
       return;
     }
 
-    if ((state.stage === 'READY' || state.stage === 'RUNNING') && state.session) {
+    if (state.stage === 'RUNNING' && state.session) {
       if (!el.body.querySelector('[data-sr-active-wrap]')) {
         el.body.innerHTML = `
           <div class="speedrun-active-body" data-sr-active-wrap>
@@ -1198,6 +1322,8 @@ export function mountSpeedrunMode(
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
+      const currentUser = getCurrentGlobalUser();
+      const savedScopeLabel = state.savedScope === 'local' ? 'Local Leaderboard' : 'Global Leaderboard';
 
       el.body.innerHTML = `
         <div class="completed-wrap">
@@ -1233,14 +1359,19 @@ export function mountSpeedrunMode(
                 <div class="save-score-box is-saved">
                   <div class="saved-badge-row">
                     ${ICONS.trophy()}
-                    <span>Saved to Leaderboard at Rank #${state.savedRank}</span>
+                    <span>Saved to ${savedScopeLabel} at Rank #${state.savedRank}</span>
                   </div>
+                  ${
+                    state.saveNotice
+                      ? `<p style="margin:0.3125rem 0 0;font-size:0.75rem;font-weight:500;color:#1E3A5F;">${escapeHtml(state.saveNotice)}</p>`
+                      : ''
+                  }
                 </div>
               `
                   : `
                 <form class="save-score-box" data-sr-save-form>
                   <label for="leaderboard-player-name" class="control-label">
-                    Save your time to the Leaderboard
+                    Save your time to the Global Leaderboard
                   </label>
                   <div class="save-form-row">
                     <input
@@ -1250,8 +1381,29 @@ export function mountSpeedrunMode(
                       value="${escapeHtml(state.playerName)}"
                       placeholder="Enter player name or handle"
                       class="text-input"
+                      ${state.isSubmittingGlobal ? 'disabled' : ''}
                     />
-                    <button type="submit" class="primary-btn">Save Score</button>
+                    <button type="submit" class="primary-btn" data-sr-save-global ${state.isSubmittingGlobal ? 'disabled' : ''}>
+                      ${
+                        state.isSubmittingGlobal
+                          ? 'Saving…'
+                          : currentUser
+                            ? 'Save Global Score'
+                            : 'Sign in & Save Global'
+                      }
+                    </button>
+                  </div>
+                  <div class="save-local-row">
+                    <span class="save-local-hint">
+                      ${
+                        currentUser
+                          ? `Signed in as ${escapeHtml(currentUser.displayName || 'Google Racer')}`
+                          : 'Google Sign-In prevents fake scores on the global board.'
+                      }
+                    </span>
+                    <button type="button" class="text-link-btn" data-sr-save-local ${state.isSubmittingGlobal ? 'disabled' : ''}>
+                      Save Locally Only
+                    </button>
                   </div>
                   ${
                     state.saveError
@@ -1341,9 +1493,8 @@ export function mountSpeedrunMode(
         state.playerName = e.target.value;
       });
 
-      saveForm?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        if (!state.session || state.savedRank !== null) return;
+      el.body.querySelector('[data-sr-save-local]')?.addEventListener('click', () => {
+        if (!state.session || state.savedRank !== null || state.isSubmittingGlobal) return;
         const trimmed = state.playerName.trim();
         if (!trimmed) {
           state.saveError = 'Please enter your player name before saving.';
@@ -1352,19 +1503,78 @@ export function mountSpeedrunMode(
         }
         savePlayerName(trimmed);
         try {
-          const result = saveLeaderboardScore({
+          const localRes = saveLeaderboardScore({
             playerName: trimmed,
             elapsedMs: Math.round(state.elapsedMs),
             accuracy: accuracyPct,
             totalChars,
           });
-          state.savedRank = result.rank;
-          state.savedEntryId = result.entry.id;
+          state.savedRank = localRes.rank;
+          state.savedEntryId = localRes.entry.id;
+          state.savedScope = 'local';
           state.saveError = null;
-          onLeaderboardUpdated?.(result.entries, result.entry.id);
+          state.saveNotice = null;
+          onLeaderboardUpdated?.({
+            localEntries: localRes.entries,
+            newId: localRes.entry.id,
+            scope: 'local',
+          });
           renderStageBody();
         } catch (err) {
-          state.saveError = err instanceof Error ? err.message : 'Failed to save score.';
+          state.saveError = err instanceof Error ? err.message : 'Failed to save local score.';
+          renderStageBody();
+        }
+      });
+
+      saveForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.session || state.savedRank !== null || state.isSubmittingGlobal) return;
+        const trimmed = state.playerName.trim();
+        if (!trimmed) {
+          state.saveError = 'Please enter your player name before saving.';
+          renderStageBody();
+          return;
+        }
+        savePlayerName(trimmed);
+        state.isSubmittingGlobal = true;
+        state.saveError = null;
+        renderStageBody();
+
+        try {
+          const globalRes = await submitGlobalLeaderboardScore({
+            playerName: trimmed,
+            elapsedMs: Math.round(state.elapsedMs),
+            accuracy: accuracyPct,
+            totalLetters: totalChars,
+            mode: state.raceMode,
+          });
+          const localRes = saveLeaderboardScore({
+            playerName: trimmed,
+            elapsedMs: Math.round(state.elapsedMs),
+            accuracy: accuracyPct,
+            totalChars,
+          });
+          if (destroyed) return;
+          state.isSubmittingGlobal = false;
+          state.savedRank = globalRes.rank;
+          state.savedEntryId = globalRes.entry.id;
+          state.savedScope = 'global';
+          state.saveError = null;
+          state.saveNotice = null;
+          onLeaderboardUpdated?.({
+            globalEntries: globalRes.entries,
+            localEntries: localRes.entries,
+            newId: globalRes.entry.id,
+            scope: 'global',
+          });
+          renderStageBody();
+        } catch (err) {
+          if (destroyed) return;
+          state.isSubmittingGlobal = false;
+          state.saveError =
+            err instanceof Error
+              ? err.message
+              : 'Could not save to global leaderboard. You can retry or click Save Locally Only.';
           renderStageBody();
         }
       });
@@ -1374,6 +1584,7 @@ export function mountSpeedrunMode(
   function resetRunMetrics() {
     stopTimerLoop();
     clearRejection();
+    clearSoloTimers();
     timerStart = null;
     lastPhraseStart = null;
     lastProgressPhraseIdx = 0;
@@ -1386,9 +1597,57 @@ export function mountSpeedrunMode(
     state.splits = [];
     state.totalKeystrokes = 0;
     state.correctKeystrokes = 0;
+    state.soloCountdownSeconds = 3;
+    state.isSubmittingGlobal = false;
     state.savedRank = null;
+    state.savedScope = null;
     state.savedEntryId = null;
     state.saveError = null;
+    state.saveNotice = null;
+  }
+
+  function startSoloCountdown(countdownMs = 3000) {
+    if (!state.session || state.stage !== 'READY') return;
+    clearSoloTimers();
+
+    const totalSec = Math.max(1, Math.round(countdownMs / 1000));
+    state.soloCountdownSeconds = totalSec;
+    setStage('SOLO_COUNTDOWN');
+    renderStageBody();
+    playFeedbackTone('correct', true);
+
+    const endAt = performance.now() + countdownMs;
+    soloCountdownInterval = window.setInterval(() => {
+      if (destroyed || state.stage !== 'SOLO_COUNTDOWN') {
+        clearSoloTimers();
+        return;
+      }
+      const remainingMs = endAt - performance.now();
+      if (remainingMs <= 0) {
+        clearSoloTimers();
+        const now = performance.now();
+        timerStart = now;
+        lastPhraseStart = now;
+        setStage('RUNNING');
+        playFeedbackTone('phrase', true);
+        startTimerLoop();
+        renderStageBody();
+      } else {
+        const nextSec = Math.ceil(remainingMs / 1000);
+        if (nextSec !== state.soloCountdownSeconds) {
+          state.soloCountdownSeconds = nextSec;
+          playFeedbackTone('correct', true);
+          const numEl = el.body.querySelector('[data-testid="race-countdown-value"]');
+          if (numEl) {
+            numEl.textContent = String(nextSec);
+            numEl.classList.remove('animate-countdown-pop');
+            void numEl.offsetWidth;
+            numEl.classList.add('animate-countdown-pop');
+          }
+          renderHeaderAndBars();
+        }
+      }
+    }, 100);
   }
 
   function beginCountdownUi(raceId, countdownMs = 3000) {
@@ -1837,6 +2096,7 @@ export function mountSpeedrunMode(
     state.raceMode = 'solo';
     stopTimerLoop();
     clearRejection();
+    clearSoloTimers();
     fetchAbort?.abort();
     const controller = new AbortController();
     fetchAbort = controller;
@@ -1897,7 +2157,7 @@ export function mountSpeedrunMode(
 
   function handleKeyPress(key) {
     if (!state.session) return;
-    if (state.stage !== 'READY' && state.stage !== 'RUNNING') return;
+    if (state.stage !== 'RUNNING') return;
     const currentPhrase = state.session.phrases[state.phraseIndex];
     if (!currentPhrase) return;
 
@@ -1905,17 +2165,6 @@ export function mountSpeedrunMode(
       autoSkipSpace: false,
     });
     if (outcome.reason === 'ignored') return;
-
-    let activeStart = timerStart;
-    if (state.stage === 'READY' && /^[a-zA-Z]$/.test(key)) {
-      const now = performance.now();
-      timerStart = now;
-      lastPhraseStart = now;
-      activeStart = now;
-      setStage('RUNNING');
-      startTimerLoop();
-      renderHeaderAndBars();
-    }
 
     if (key !== 'Backspace') {
       state.totalKeystrokes += 1;
@@ -1930,7 +2179,7 @@ export function mountSpeedrunMode(
 
       if (outcome.isExactMatch) {
         const now = performance.now();
-        const phraseStart = lastPhraseStart ?? activeStart ?? now;
+        const phraseStart = lastPhraseStart ?? timerStart ?? now;
         const splitMs = Math.max(0, now - phraseStart);
         lastPhraseStart = now;
         state.splits.push({ phrase: currentPhrase, splitMs });
@@ -1981,6 +2230,13 @@ export function mountSpeedrunMode(
   }
 
   function onKeyDown(e) {
+    if (state.stage === 'READY' && state.raceMode === 'solo') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        abortRun();
+      }
+      return;
+    }
     if (state.raceModalOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1988,7 +2244,7 @@ export function mountSpeedrunMode(
       }
       return;
     }
-    if (state.stage !== 'READY' && state.stage !== 'RUNNING') return;
+    if (state.stage !== 'RUNNING') return;
     if (!state.session) return;
     if (isEditableTextTarget(e.target)) return;
 
@@ -2010,6 +2266,7 @@ export function mountSpeedrunMode(
 
   window.addEventListener('keydown', onKeyDown);
 
+  syncFocusAndActive();
   renderStageBody();
   void startBackgroundPreload();
   if (cleanInitialRoom.length >= 4) {
@@ -2022,14 +2279,23 @@ export function mountSpeedrunMode(
     refreshLeaderboard: () => {
       renderLeaderboardSection();
     },
+    onAuthChanged: () => {
+      if (state.stage === 'COMPLETED' && state.savedRank === null) {
+        renderStageBody();
+      } else {
+        renderLeaderboardSection();
+      }
+    },
     destroy: () => {
       destroyed = true;
       state.raceModalOpen = false;
-      renderRaceEntryModal();
+      renderModals();
       onActiveChange?.(false);
+      onFocusModeChange?.(false);
       window.removeEventListener('keydown', onKeyDown);
       stopTimerLoop();
       clearRejection();
+      clearSoloTimers();
       if (copiedResetTimer !== null) window.clearTimeout(copiedResetTimer);
       fetchAbort?.abort();
       preloadAbort?.abort();

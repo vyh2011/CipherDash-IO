@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "A verified 5-phrase, 80-letter A1Z26 speedrun completion record submitted to the global leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-:]+$",
+          "description": "Authenticated user ID of the player who submitted the run."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Public display handle chosen by the player."
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "description": "Total elapsed speedrun time in milliseconds (100 to 3600000)."
+        },
+        "accuracy": {
+          "type": "number",
+          "description": "Keystroke accuracy percentage (1 to 100)."
+        },
+        "charsPerSec": {
+          "type": "number",
+          "description": "Average decoded letters per second across the 80-letter speedrun."
+        },
+        "totalLetters": {
+          "type": "integer",
+          "description": "Total decoded A-Z letters in the run (strictly 80)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["solo", "room"],
+          "description": "Speedrun mode in which the score was achieved."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Explicit visibility flag authorizing public leaderboard listing."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned submission timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "elapsedMs",
+        "accuracy",
+        "charsPerSec",
+        "totalLetters",
+        "mode",
+        "isPublic",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/leaderboard_entries/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public global speedrun leaderboard records sorted by fastest elapsed time."
+    }
+  }
+}

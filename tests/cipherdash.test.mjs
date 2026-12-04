@@ -28,6 +28,7 @@ import {
   CLEAN_INTERMEDIATE_WORDS,
   DICTIONARY_SET,
 } from '../js/dictionary.js';
+import { sanitizeLeaderboardPayload } from '../js/globalLeaderboard.js';
 import {
   generateRoomCode,
   normalizeRoomCode,
@@ -279,5 +280,31 @@ test('countSessionLetters counts only decoded A-Z letters (80) excluding spaces'
   assert.equal(
     countSessionLetters(generated.map((item) => ({ plain: item.plain }))),
     SPEEDRUN_TOTAL_LETTERS
+  );
+});
+
+test('sanitizeLeaderboardPayload enforces uid, trimmed name, time bounds, and 80-letter rule', () => {
+  const valid = sanitizeLeaderboardPayload({
+    uid: 'user-abc',
+    playerName: '  Cipher   King  ',
+    elapsedMs: 40000,
+    accuracy: 98.44,
+    totalLetters: SPEEDRUN_TOTAL_LETTERS,
+    mode: 'room',
+  });
+  assert.equal(valid.uid, 'user-abc');
+  assert.equal(valid.playerName, 'Cipher King');
+  assert.equal(valid.elapsedMs, 40000);
+  assert.equal(valid.accuracy, 98.4);
+  assert.equal(valid.charsPerSec, 2);
+  assert.equal(valid.totalLetters, SPEEDRUN_TOTAL_LETTERS);
+  assert.equal(valid.mode, 'room');
+  assert.equal(valid.isPublic, true);
+
+  assert.throws(() => sanitizeLeaderboardPayload({ uid: '', playerName: 'Ace', elapsedMs: 10000, accuracy: 100 }));
+  assert.throws(() => sanitizeLeaderboardPayload({ uid: 'u1', playerName: '   ', elapsedMs: 10000, accuracy: 100 }));
+  assert.throws(() => sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 50, accuracy: 100 }));
+  assert.throws(() =>
+    sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 25000, accuracy: 100, totalLetters: 91 })
   );
 });

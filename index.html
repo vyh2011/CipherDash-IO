@@ -26,6 +26,11 @@
   </head>
   <body>
     <div id="app-shell" class="app-shell game-canvas-bg">
+      <div class="focus-ambient-layer" aria-hidden="true">
+        <div class="focus-orb focus-orb-1"></div>
+        <div class="focus-orb focus-orb-2"></div>
+        <div class="focus-orb focus-orb-3"></div>
+      </div>
       <header id="app-header" class="app-header">
         <div class="header-inner">
           <button type="button" id="brand-home-btn" class="brand-btn">
@@ -76,10 +81,9 @@
             <button type="button" class="nav-link" data-nav-mode="leaderboard">Leaderboard</button>
           </nav>
 
-          <div class="header-cta-wrap">
+          <div id="header-cta-wrap" class="header-cta-wrap">
             <button type="button" id="header-cta-btn" class="header-cta-btn">
-              <span class="mobile-only">Dash</span>
-              <span class="desktop-only">Start Speedrun</span>
+              Join Game
             </button>
           </div>
         </div>
