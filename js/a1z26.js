@@ -1,6 +1,9 @@
 export const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
 export const SPEEDRUN_PHRASE_COUNT = 5;
+export const SPEEDRUN_TOTAL_LETTERS = 80;
+export const SPEEDRUN_MAIN_MIN_LETTERS = 15;
+export const SPEEDRUN_MAIN_MAX_LETTERS = 20;
 
 export function letterToNumber(char) {
   if (typeof char !== 'string') return null;
@@ -293,33 +296,82 @@ export function getAlphabetCoverage(phrases) {
   };
 }
 
+export function countPhraseLetters(phrase) {
+  const normalized = normalizePhraseText(phrase);
+  return normalized ? normalized.replace(/\s+/g, '').length : 0;
+}
+
+export function countSessionLetters(phrases) {
+  if (!Array.isArray(phrases)) return 0;
+  return phrases.reduce(
+    (sum, item) =>
+      sum +
+      (typeof item === 'string'
+        ? countPhraseLetters(item)
+        : Number.isFinite(item?.letterCount)
+          ? item.letterCount
+          : countPhraseLetters(item?.plain)),
+    0
+  );
+}
+
 export function validateSpeedrunPhrases(phrases) {
-  if (phrases.length !== SPEEDRUN_PHRASE_COUNT) {
+  if (!Array.isArray(phrases) || phrases.length !== SPEEDRUN_PHRASE_COUNT) {
     return {
       valid: false,
-      reason: `Expected ${SPEEDRUN_PHRASE_COUNT} phrases, received ${phrases.length}.`,
-      missingLetters: getAlphabetCoverage(phrases).missing,
+      reason: `Expected ${SPEEDRUN_PHRASE_COUNT} phrases, received ${Array.isArray(phrases) ? phrases.length : 0}.`,
+      missingLetters: getAlphabetCoverage(Array.isArray(phrases) ? phrases : []).missing,
     };
   }
+
+  let totalLetters = 0;
   for (let i = 0; i < phrases.length; i++) {
     const normalized = normalizePhraseText(phrases[i]);
     const words = normalized ? normalized.split(' ') : [];
-    if (words.length < 2 || words.length > 4) {
+    const letterCount = normalized.replace(/\s+/g, '').length;
+    totalLetters += letterCount;
+
+    if (i < SPEEDRUN_PHRASE_COUNT - 1) {
+      if (words.length < 3 || words.length > 4) {
+        return {
+          valid: false,
+          reason: `Phrase ${i + 1} must be 3–4 words long (got ${words.length}).`,
+          missingLetters: getAlphabetCoverage(phrases.slice(0, 4)).missing,
+        };
+      }
+      if (letterCount < SPEEDRUN_MAIN_MIN_LETTERS || letterCount > SPEEDRUN_MAIN_MAX_LETTERS) {
+        return {
+          valid: false,
+          reason: `Phrase ${i + 1} must be ${SPEEDRUN_MAIN_MIN_LETTERS}–${SPEEDRUN_MAIN_MAX_LETTERS} letters long (got ${letterCount}).`,
+          missingLetters: getAlphabetCoverage(phrases.slice(0, 4)).missing,
+        };
+      }
+    } else if (words.length < 1 || words.length > 4 || letterCount === 0) {
       return {
         valid: false,
-        reason: `Phrase ${i + 1} must be 2–4 words long (got ${words.length}).`,
-        missingLetters: getAlphabetCoverage(phrases).missing,
+        reason: `Final phrase must contain 1–4 words (got ${words.length}).`,
+        missingLetters: getAlphabetCoverage(phrases.slice(0, 4)).missing,
       };
     }
   }
-  const coverage = getAlphabetCoverage(phrases);
-  if (!coverage.isComplete) {
+
+  const firstFourCoverage = getAlphabetCoverage(phrases.slice(0, SPEEDRUN_PHRASE_COUNT - 1));
+  if (!firstFourCoverage.isComplete) {
     return {
       valid: false,
-      reason: `Missing letters: ${coverage.missing.join(', ')}`,
-      missingLetters: coverage.missing,
+      reason: `First 4 phrases missing letters: ${firstFourCoverage.missing.join(', ')}`,
+      missingLetters: firstFourCoverage.missing,
     };
   }
+
+  if (totalLetters !== SPEEDRUN_TOTAL_LETTERS) {
+    return {
+      valid: false,
+      reason: `Expected ${SPEEDRUN_TOTAL_LETTERS} total letters across all 5 phrases (got ${totalLetters}).`,
+      missingLetters: [],
+    };
+  }
+
   return { valid: true, missingLetters: [] };
 }
 

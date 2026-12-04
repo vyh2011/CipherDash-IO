@@ -1,6 +1,9 @@
 import {
   ALPHABET,
+  SPEEDRUN_MAIN_MAX_LETTERS,
+  SPEEDRUN_MAIN_MIN_LETTERS,
   SPEEDRUN_PHRASE_COUNT,
+  SPEEDRUN_TOTAL_LETTERS,
   encodeA1Z26,
   getAlphabetCoverage,
   normalizePhraseText,
@@ -11,6 +14,16 @@ import {
   DICTIONARY_SET,
   getWordsForDifficulty,
 } from './dictionary.js';
+
+const MAIN_PHRASE_COUNT = SPEEDRUN_PHRASE_COUNT - 1;
+const MAX_FIRST_FOUR_LETTERS = SPEEDRUN_TOTAL_LETTERS - 6;
+
+const WORDS_BY_LENGTH = new Map();
+for (const word of ALL_DICTIONARY_WORDS) {
+  const len = word.length;
+  if (!WORDS_BY_LENGTH.has(len)) WORDS_BY_LENGTH.set(len, []);
+  WORDS_BY_LENGTH.get(len).push(word);
+}
 
 function makeId(prefix = 'phrase') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -143,31 +156,87 @@ export function synthesizeTrainPhrases({
   return items;
 }
 
-function buildSpeedrunCandidate(missingLetters, rng = Math.random, forcedLen) {
-  const targetLen =
-    forcedLen ??
-    (missingLetters.length >= 6
-      ? rng() < 0.75
-        ? 4
-        : 3
-      : 2 + Math.floor(rng() * 3));
+function buildExactLengthPhrase({
+  targetLen,
+  wordCount,
+  targetLetters = [],
+  excludedWords = new Set(),
+  strictBestHits = false,
+  rng = Math.random,
+}) {
+  const minSingle = 3;
+  const maxSingle = wordCount === 1 ? 13 : wordCount === 2 && targetLen > 18 ? 10 : 9;
+  if (targetLen < wordCount * minSingle || targetLen > wordCount * maxSingle) {
+    return null;
+  }
 
-  const remaining = [...missingLetters];
+  const remaining = [...targetLetters];
   const usedInPhrase = new Set();
   const words = [];
+  let currentLen = 0;
 
-  for (let i = 0; i < targetLen; i++) {
-    const word = pickDictionaryWord({
-      pool: ALL_DICTIONARY_WORDS,
-      targetLetters: remaining,
-      excludedWords: usedInPhrase,
-      rng,
-    });
-    usedInPhrase.add(word);
-    words.push(word);
+  for (let i = 0; i < wordCount; i++) {
+    const slotsLeft = wordCount - 1 - i;
+    const remLen = targetLen - currentLen;
+    const minW = Math.max(minSingle, remLen - slotsLeft * maxSingle);
+    const maxW = Math.min(maxSingle, remLen - slotsLeft * minSingle);
+
+    let pool = [];
+    for (let len = minW; len <= maxW; len++) {
+      const bucket = WORDS_BY_LENGTH.get(len);
+      if (!bucket) continue;
+      for (const w of bucket) {
+        if (!usedInPhrase.has(w) && !excludedWords.has(w)) {
+          pool.push(w);
+        }
+      }
+    }
+
+    if (pool.length === 0) {
+      for (let len = minW; len <= maxW; len++) {
+        const bucket = WORDS_BY_LENGTH.get(len);
+        if (!bucket) continue;
+        for (const w of bucket) {
+          if (!usedInPhrase.has(w)) {
+            pool.push(w);
+          }
+        }
+      }
+    }
+
+    if (pool.length === 0) return null;
+
+    let chosen;
+    if (remaining.length > 0) {
+      const scored = [];
+      let bestHits = 0;
+      for (const word of pool) {
+        let hits = 0;
+        for (const ch of remaining) {
+          if (word.includes(ch)) hits++;
+        }
+        if (hits > 0) {
+          scored.push({ word, hits });
+          if (hits > bestHits) bestHits = hits;
+        }
+      }
+      if (scored.length > 0) {
+        const threshold = strictBestHits ? bestHits : Math.max(1, bestHits - 1);
+        const top = scored.filter((entry) => entry.hits >= threshold);
+        chosen = pickRandom(top, rng).word;
+      }
+    }
+
+    if (!chosen) {
+      chosen = pickRandom(pool, rng);
+    }
+
+    usedInPhrase.add(chosen);
+    words.push(chosen);
+    currentLen += chosen.length;
 
     for (let j = remaining.length - 1; j >= 0; j--) {
-      if (word.includes(remaining[j])) {
+      if (chosen.includes(remaining[j])) {
         remaining.splice(j, 1);
       }
     }
@@ -176,49 +245,85 @@ function buildSpeedrunCandidate(missingLetters, rng = Math.random, forcedLen) {
   return buildPhraseItem(words.join(' '), 'sr');
 }
 
+function getPhraseSum(phrases) {
+  return phrases.reduce((sum, p) => sum + p.letterCount, 0);
+}
+
+function getAllWordsSet(phrases, ignoreIdx = -1) {
+  const words = new Set();
+  for (let i = 0; i < phrases.length; i++) {
+    if (i === ignoreIdx) continue;
+    for (const w of phrases[i].plain.split(' ')) {
+      words.add(w);
+    }
+  }
+  return words;
+}
+
 export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.random) {
-  const selected = [];
+  const firstFour = [];
   const seen = new Set();
 
   for (const item of seedPhrases) {
     const plain = normalizePhraseText(item?.plain);
     const words = plain ? plain.split(' ') : [];
-    if (words.length < 2 || words.length > 4) continue;
+    const letterCount = plain.replace(/\s+/g, '').length;
+    if (words.length < 3 || words.length > 4) continue;
+    if (letterCount < SPEEDRUN_MAIN_MIN_LETTERS || letterCount > SPEEDRUN_MAIN_MAX_LETTERS) continue;
     if (!isDictionaryVerifiedPhrase(plain)) continue;
     if (new Set(words).size !== words.length) continue;
     if (seen.has(plain)) continue;
+
+    const slotsAfter = MAIN_PHRASE_COUNT - 1 - firstFour.length;
+    const sumAfter = getPhraseSum(firstFour) + letterCount;
+    if (sumAfter + slotsAfter * SPEEDRUN_MAIN_MIN_LETTERS > MAX_FIRST_FOUR_LETTERS) continue;
+
     seen.add(plain);
-    selected.push({
+    firstFour.push({
       id: item.id ?? makeId('sr'),
       plain,
       cipher: encodeA1Z26(plain),
       wordCount: words.length,
-      letterCount: plain.replace(/\s+/g, '').length,
+      letterCount,
     });
-    if (selected.length === SPEEDRUN_PHRASE_COUNT) break;
+    if (firstFour.length === MAIN_PHRASE_COUNT) break;
   }
-  const seedCount = selected.length;
+  const seedCount = firstFour.length;
 
   let guard = 0;
-  while (selected.length < SPEEDRUN_PHRASE_COUNT && guard < 180) {
+  while (firstFour.length < MAIN_PHRASE_COUNT && guard < 180) {
     guard++;
-    const coverage = getAlphabetCoverage(selected.map((p) => p.plain));
-    const slotsLeft = SPEEDRUN_PHRASE_COUNT - selected.length;
-    const forcedLen = slotsLeft <= 2 && coverage.missing.length > 4 ? 4 : undefined;
-    const candidate = buildSpeedrunCandidate(coverage.missing, rng, forcedLen);
+    const slotsAfter = MAIN_PHRASE_COUNT - 1 - firstFour.length;
+    const sumSoFar = getPhraseSum(firstFour);
+    const minLen = SPEEDRUN_MAIN_MIN_LETTERS;
+    const maxLen = Math.min(
+      SPEEDRUN_MAIN_MAX_LETTERS,
+      MAX_FIRST_FOUR_LETTERS - sumSoFar - slotsAfter * SPEEDRUN_MAIN_MIN_LETTERS
+    );
+    const targetLen = minLen + Math.floor(rng() * (maxLen - minLen + 1));
+    const coverage = getAlphabetCoverage(firstFour.map((p) => p.plain));
+    const wordCount = coverage.missing.length >= 6 && rng() < 0.7 ? 4 : rng() < 0.55 ? 4 : 3;
+
+    const candidate = buildExactLengthPhrase({
+      targetLen,
+      wordCount,
+      targetLetters: coverage.missing,
+      excludedWords: getAllWordsSet(firstFour),
+      rng,
+    });
     if (!candidate || seen.has(candidate.plain)) continue;
     seen.add(candidate.plain);
-    selected.push(candidate);
+    firstFour.push(candidate);
   }
 
-  let coverage = getAlphabetCoverage(selected.map((p) => p.plain));
+  let coverage = getAlphabetCoverage(firstFour.map((p) => p.plain));
   let swapGuard = 0;
-  while (!coverage.isComplete && swapGuard < 200) {
+  while (!coverage.isComplete && swapGuard < 160) {
     swapGuard++;
 
-    const slotOrder = selected
+    const slotOrder = firstFour
       .map((_, idx) => {
-        const without = selected.filter((__, j) => j !== idx).map((p) => p.plain);
+        const without = firstFour.filter((__, j) => j !== idx).map((p) => p.plain);
         const needed = getAlphabetCoverage(without).missing;
         return { idx, needed };
       })
@@ -230,84 +335,124 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
 
     let improved = false;
     for (const slot of slotOrder) {
-      const candidate = buildSpeedrunCandidate(slot.needed, rng, 4);
+      const otherSum = getPhraseSum(firstFour) - firstFour[slot.idx].letterCount;
+      const maxLen = Math.min(SPEEDRUN_MAIN_MAX_LETTERS, MAX_FIRST_FOUR_LETTERS - otherSum);
+      if (maxLen < SPEEDRUN_MAIN_MIN_LETTERS) continue;
+      const targetLen =
+        SPEEDRUN_MAIN_MIN_LETTERS +
+        Math.floor(rng() * (maxLen - SPEEDRUN_MAIN_MIN_LETTERS + 1));
+
+      const candidate = buildExactLengthPhrase({
+        targetLen,
+        wordCount: 4,
+        targetLetters: slot.needed,
+        excludedWords: getAllWordsSet(firstFour, slot.idx),
+        strictBestHits: true,
+        rng,
+      });
       if (!candidate || seen.has(candidate.plain)) continue;
 
-      const nextList = selected.map((p, idx) => (idx === slot.idx ? candidate.plain : p.plain));
+      const nextList = firstFour.map((p, idx) => (idx === slot.idx ? candidate.plain : p.plain));
       if (getAlphabetCoverage(nextList).coveredCount > coverage.coveredCount) {
-        seen.delete(selected[slot.idx].plain);
+        seen.delete(firstFour[slot.idx].plain);
         seen.add(candidate.plain);
-        selected[slot.idx] = candidate;
-        coverage = getAlphabetCoverage(selected.map((p) => p.plain));
+        firstFour[slot.idx] = candidate;
+        coverage = getAlphabetCoverage(firstFour.map((p) => p.plain));
         improved = true;
         break;
       }
     }
 
     if (!improved) {
-      const slot = slotOrder[0];
-      const uniqueFromSlot = slot.needed.filter((ch) => !coverage.missing.includes(ch));
-      const combinedNeeded = Array.from(new Set([...coverage.missing, ...uniqueFromSlot]));
-      const used = new Set();
-      const words = [];
-      const rem = [...combinedNeeded];
+      const missingNow = coverage.missing;
+      let fixed = false;
+      for (const ch of missingNow) {
+        for (const slot of slotOrder) {
+          const otherSum = getPhraseSum(firstFour) - firstFour[slot.idx].letterCount;
+          const maxLen = Math.min(SPEEDRUN_MAIN_MAX_LETTERS, MAX_FIRST_FOUR_LETTERS - otherSum);
+          if (maxLen < SPEEDRUN_MAIN_MIN_LETTERS) continue;
 
-      while (words.length < 4 && rem.length > 0) {
-        const w = pickDictionaryWord({
-          pool: ALL_DICTIONARY_WORDS,
-          targetLetters: rem,
-          excludedWords: used,
-          rng,
-        });
-        used.add(w);
-        words.push(w);
-        for (let i = rem.length - 1; i >= 0; i--) {
-          if (w.includes(rem[i])) rem.splice(i, 1);
-        }
-      }
-      while (words.length < 2) {
-        const extra = pickDictionaryWord({
-          pool: ALL_DICTIONARY_WORDS,
-          excludedWords: used,
-          rng,
-        });
-        used.add(extra);
-        words.push(extra);
-      }
+          const wordsWithCh = ALL_DICTIONARY_WORDS.filter((w) => w.includes(ch) && w.length <= 9);
+          if (wordsWithCh.length === 0) continue;
 
-      const forced = buildPhraseItem(words.join(' '), 'sr');
-      if (forced && !seen.has(forced.plain)) {
-        const nextList = selected.map((p, idx) => (idx === slot.idx ? forced.plain : p.plain));
-        if (getAlphabetCoverage(nextList).coveredCount > coverage.coveredCount) {
-          seen.delete(selected[slot.idx].plain);
-          seen.add(forced.plain);
-          selected[slot.idx] = forced;
-          coverage = getAlphabetCoverage(selected.map((p) => p.plain));
+          for (let attempt = 0; attempt < 16; attempt++) {
+            const anchorWord = pickRandom(wordsWithCh, rng);
+            const wc = rng() < 0.7 ? 4 : 3;
+            const targetLen =
+              SPEEDRUN_MAIN_MIN_LETTERS +
+              Math.floor(rng() * (maxLen - SPEEDRUN_MAIN_MIN_LETTERS + 1));
+            const remLen = targetLen - anchorWord.length;
+            const restCount = wc - 1;
+            if (remLen < restCount * 3 || remLen > restCount * 9) continue;
+
+            const excluded = getAllWordsSet(firstFour, slot.idx);
+            excluded.add(anchorWord);
+            const rest = buildExactLengthPhrase({
+              targetLen: remLen,
+              wordCount: restCount,
+              targetLetters: slot.needed.filter((l) => !anchorWord.includes(l)),
+              excludedWords: excluded,
+              strictBestHits: true,
+              rng,
+            });
+            if (!rest) continue;
+
+            const combinedWords = shuffleArray([anchorWord, ...rest.plain.split(' ')], rng);
+            const combined = buildPhraseItem(combinedWords.join(' '), 'sr');
+            if (!combined || seen.has(combined.plain)) continue;
+
+            const nextList = firstFour.map((p, idx) =>
+              idx === slot.idx ? combined.plain : p.plain
+            );
+            if (getAlphabetCoverage(nextList).coveredCount > coverage.coveredCount) {
+              seen.delete(firstFour[slot.idx].plain);
+              seen.add(combined.plain);
+              firstFour[slot.idx] = combined;
+              coverage = getAlphabetCoverage(firstFour.map((p) => p.plain));
+              fixed = true;
+              break;
+            }
+          }
+          if (fixed) break;
         }
+        if (fixed) break;
       }
+      if (!fixed) break;
     }
   }
 
-  for (const ch of ALPHABET) {
-    if (!getAlphabetCoverage(selected.map((p) => p.plain)).covered.includes(ch)) {
-      const lastIdx = selected.length - 1;
-      const baseWords = selected[lastIdx].plain.split(' ').slice(0, 3);
-      const used = new Set(baseWords);
-      const matchingWords = ALL_DICTIONARY_WORDS.filter((w) => w.includes(ch) && !used.has(w));
-      if (matchingWords.length > 0) {
-        const extraWord = pickRandom(matchingWords, rng);
-        const extra = buildPhraseItem([...baseWords, extraWord].join(' '), 'sr');
-        if (extra && extra.wordCount >= 2 && extra.wordCount <= 4) {
-          selected[lastIdx] = extra;
-        }
-      }
-    }
+  const orderedFirstFour = shuffleArray(firstFour, rng);
+  const sumFirstFour = getPhraseSum(orderedFirstFour);
+  const remainingLetters = SPEEDRUN_TOTAL_LETTERS - sumFirstFour;
+  const finalWordCount =
+    remainingLetters >= 12 ? (rng() < 0.5 ? 3 : 4) : remainingLetters >= 9 ? 3 : remainingLetters >= 6 ? 2 : 1;
+
+  let finalPhrase = buildExactLengthPhrase({
+    targetLen: remainingLetters,
+    wordCount: finalWordCount,
+    excludedWords: getAllWordsSet(orderedFirstFour),
+    rng,
+  });
+
+  if (!finalPhrase) {
+    finalPhrase = buildExactLengthPhrase({
+      targetLen: remainingLetters,
+      wordCount: Math.max(1, Math.min(4, Math.floor(remainingLetters / 4))),
+      excludedWords: new Set(),
+      rng,
+    });
   }
 
-  return shuffleArray(selected, rng);
+  return [...orderedFirstFour, finalPhrase];
 }
 
 export function synthesizeSpeedrunPhrases(rng = Math.random) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = repairOrSynthesizeSpeedrunPhrases([], rng);
+    if (validateSpeedrunPhrases(candidate.map((p) => p.plain)).valid) {
+      return candidate;
+    }
+  }
   return repairOrSynthesizeSpeedrunPhrases([], rng);
 }
 

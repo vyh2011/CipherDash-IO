@@ -1,8 +1,11 @@
 import {
   SPEEDRUN_PHRASE_COUNT,
+  countPhraseLetters,
+  countSessionLetters,
   evaluateArcadeKeystroke,
   formatStopwatch,
   parseCipherWords,
+  validateSpeedrunPhrases,
 } from './a1z26.js';
 import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
 import { ICONS } from './icons.js';
@@ -232,8 +235,16 @@ export function mountSpeedrunMode(
     }, 380);
   }
 
+  function isValidSpeedrunSession(data) {
+    if (!data?.phrases || data.phrases.length !== SPEEDRUN_PHRASE_COUNT) return false;
+    return validateSpeedrunPhrases(data.phrases.map((p) => p.plain)).valid;
+  }
+
   function startBackgroundPreload() {
-    if (preloadedSession) return Promise.resolve(preloadedSession);
+    if (preloadedSession && isValidSpeedrunSession(preloadedSession)) {
+      return Promise.resolve(preloadedSession);
+    }
+    preloadedSession = null;
     if (preloadPromise) return preloadPromise;
 
     const controller = new AbortController();
@@ -241,7 +252,7 @@ export function mountSpeedrunMode(
 
     preloadPromise = generateSpeedrunSession()
       .then((data) => {
-        if (destroyed || !data?.phrases || data.phrases.length !== SPEEDRUN_PHRASE_COUNT) {
+        if (destroyed || !isValidSpeedrunSession(data)) {
           return null;
         }
         preloadedSession = data;
@@ -263,9 +274,9 @@ export function mountSpeedrunMode(
       : 100;
   }
 
-  function getSessionTotalChars() {
+  function getSessionTotalLetters() {
     if (!state.session?.phrases) return 0;
-    return state.session.phrases.reduce((sum, p) => sum + p.plain.length, 0);
+    return countSessionLetters(state.session.phrases);
   }
 
   function getMyProgressSnapshot() {
@@ -274,19 +285,21 @@ export function mountSpeedrunMode(
     }
     let matchedBefore = 0;
     for (let i = 0; i < state.phraseIndex; i++) {
-      matchedBefore += state.session.phrases[i]?.plain.length ?? 0;
+      const p = state.session.phrases[i];
+      matchedBefore += p ? (Number.isFinite(p.letterCount) ? p.letterCount : countPhraseLetters(p.plain)) : 0;
     }
-    const totalChars = getSessionTotalChars();
+    const totalLetters = getSessionTotalLetters();
+    const matchedCurrentLetters = state.matchedInput.replace(/[^A-Z]/g, '').length;
     const matchedChars =
       state.stage === 'COMPLETED'
-        ? totalChars
-        : Math.min(totalChars, matchedBefore + state.matchedInput.length);
+        ? totalLetters
+        : Math.min(totalLetters, matchedBefore + matchedCurrentLetters);
     const completedPhrases =
       state.stage === 'COMPLETED' ? state.session.phrases.length : state.phraseIndex;
     return {
       phraseIndex: state.phraseIndex,
       matchedChars,
-      totalChars,
+      totalChars: totalLetters,
       completedPhrases,
     };
   }
@@ -520,7 +533,7 @@ export function mountSpeedrunMode(
     const opp = state.room.opponent;
     const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
     const myAcc = getAccuracyPct();
-    const totalChars = getSessionTotalChars();
+    const totalChars = getSessionTotalLetters();
     const myCps = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
 
     if (!opp) {
@@ -758,7 +771,7 @@ export function mountSpeedrunMode(
                     <div class="race-modal-highlights">
                       <div class="race-modal-highlight-item">
                         <span class="race-modal-highlight-label">Shared 5-Phrase Seed</span>
-                        <span class="race-modal-highlight-sub">Both racers solve the exact same 26-letter A–Z sequence</span>
+                        <span class="race-modal-highlight-sub">Both racers solve the exact same 80-letter A–Z sequence</span>
                       </div>
                       <div class="race-modal-highlight-item">
                         <span class="race-modal-highlight-label">Live Progress Track</span>
@@ -919,7 +932,7 @@ export function mountSpeedrunMode(
           <div class="idle-left-col">
             <h1 class="idle-title">${SPEEDRUN_PHRASE_COUNT}-Phrase A1Z26 Speedrun</h1>
             <p class="idle-desc">
-              Solve ${SPEEDRUN_PHRASE_COUNT} phrases (2 to 4 unrelated dictionary words each) with all 26 letters A–Z covered. Race solo or challenge a friend live with a room code.
+              Solve ${SPEEDRUN_PHRASE_COUNT} phrases totaling 80 letters: the first 4 phrases are 15–20 letters (3–4 dictionary words) covering all 26 letters A–Z, and the final phrase balances the total to 80. Race solo or challenge a friend live with a room code.
             </p>
             ${
               errBanner
@@ -992,8 +1005,8 @@ export function mountSpeedrunMode(
       el.body.innerHTML = `
         <div class="loading-box">
           ${ICONS.refreshCw('icon icon-spin')}
-          <p class="loading-title">Generating ${SPEEDRUN_PHRASE_COUNT} balanced speedrun phrases…</p>
-          <p class="loading-sub">Verifying 2–4 word lengths and complete A–Z alphabet coverage</p>
+          <p class="loading-title">Generating ${SPEEDRUN_PHRASE_COUNT}-phrase 80-letter speedrun…</p>
+          <p class="loading-sub">Verifying 15–20 letter drills, A–Z coverage in the first 4 phrases, and an exact 80-letter total</p>
         </div>
       `;
       return;
@@ -1181,7 +1194,7 @@ export function mountSpeedrunMode(
 
     if (state.stage === 'COMPLETED' && state.session) {
       activeBoardCtrl = null;
-      const totalChars = getSessionTotalChars();
+      const totalChars = getSessionTotalLetters();
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
@@ -1209,8 +1222,8 @@ export function mountSpeedrunMode(
                   <span class="completed-stat-value tabular-nums">${accuracyPct.toFixed(1)}%</span>
                 </div>
                 <div class="completed-stat-box">
-                  <span class="completed-stat-label">Characters</span>
-                  <span class="completed-stat-value tabular-nums">${totalChars}</span>
+                  <span class="completed-stat-label">Letters</span>
+                  <span class="completed-stat-value tabular-nums" data-testid="speedrun-total-letters">${totalChars}</span>
                 </div>
               </div>
 
@@ -1390,7 +1403,7 @@ export function mountSpeedrunMode(
     if (state.room.opponent) {
       state.room.opponent.phraseIndex = 0;
       state.room.opponent.matchedChars = 0;
-      state.room.opponent.totalChars = getSessionTotalChars();
+      state.room.opponent.totalChars = getSessionTotalLetters();
       state.room.opponent.completedPhrases = 0;
       state.room.opponent.finishedMs = null;
       state.room.opponent.accuracy = null;
@@ -1461,7 +1474,7 @@ export function mountSpeedrunMode(
     if (state.room.opponent) {
       state.room.opponent.phraseIndex = 0;
       state.room.opponent.matchedChars = 0;
-      state.room.opponent.totalChars = getSessionTotalChars();
+      state.room.opponent.totalChars = getSessionTotalLetters();
       state.room.opponent.completedPhrases = 0;
       state.room.opponent.finishedMs = null;
       state.room.opponent.accuracy = null;
@@ -1606,7 +1619,7 @@ export function mountSpeedrunMode(
       r.opponent.lastSeenAt = Date.now();
       r.opponent.phraseIndex = Math.max(0, Math.min(SPEEDRUN_PHRASE_COUNT - 1, Number(p.phraseIndex) || 0));
       r.opponent.matchedChars = Math.max(0, Number(p.matchedChars) || 0);
-      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalChars());
+      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalLetters());
       r.opponent.completedPhrases = Math.max(0, Math.min(SPEEDRUN_PHRASE_COUNT, Number(p.completedPhrases) || 0));
       if (state.stage === 'RUNNING') updateOpponentBanner();
       else if (state.stage === 'COMPLETED') updateCompletedRaceBanner();
@@ -1622,7 +1635,7 @@ export function mountSpeedrunMode(
       r.opponent.accuracy = Number(p.accuracy) || 100;
       r.opponent.charsPerSec = Number(p.charsPerSec) || 0;
       r.opponent.completedPhrases = SPEEDRUN_PHRASE_COUNT;
-      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalChars());
+      r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalLetters());
       r.opponent.matchedChars = r.opponent.totalChars;
       if (state.stage === 'RUNNING') updateOpponentBanner();
       else if (state.stage === 'COMPLETED') {
@@ -1839,12 +1852,13 @@ export function mountSpeedrunMode(
       void startBackgroundPreload();
     };
 
-    if (preloadedSession) {
+    if (preloadedSession && isValidSpeedrunSession(preloadedSession)) {
       const ready = preloadedSession;
       preloadedSession = null;
       applyReadySession(ready);
       return;
     }
+    preloadedSession = null;
 
     state.session = null;
     setStage('LOADING');
@@ -1856,12 +1870,12 @@ export function mountSpeedrunMode(
         data = await preloadPromise;
         if (data) preloadedSession = null;
       }
-      if (!data) {
+      if (!isValidSpeedrunSession(data)) {
         data = await generateSpeedrunSession();
       }
       if (destroyed || fetchAbort !== controller) return;
-      if (!data?.phrases || data.phrases.length !== SPEEDRUN_PHRASE_COUNT) {
-        throw new Error(`Could not generate ${SPEEDRUN_PHRASE_COUNT}-phrase speedrun set.`);
+      if (!isValidSpeedrunSession(data)) {
+        throw new Error(`Could not generate valid ${SPEEDRUN_PHRASE_COUNT}-phrase 80-letter speedrun set.`);
       }
       applyReadySession(data);
     } catch (err) {
@@ -1936,7 +1950,7 @@ export function mountSpeedrunMode(
           setStage('COMPLETED');
           playFeedbackTone('finish', true);
           if (state.raceMode === 'room' && raceConn && state.room) {
-            const totalChars = getSessionTotalChars();
+            const totalChars = getSessionTotalLetters();
             const accuracy = getAccuracyPct();
             const charsPerSec = finalMs > 0 ? Math.round((totalChars / (finalMs / 1000)) * 100) / 100 : 0;
             raceConn.publish('race:finish', {

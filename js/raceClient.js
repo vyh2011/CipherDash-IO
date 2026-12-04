@@ -62,7 +62,7 @@ export function validateRemoteRacePhrases(rawPhrases) {
     if (!plain) return null;
     const words = plain.split(' ').filter(Boolean);
     const letterCount = plain.replace(/\s+/g, '').length;
-    if (words.length < 2 || words.length > 4 || letterCount === 0) return null;
+    if (words.length < 1 || words.length > 4 || letterCount === 0) return null;
     normalized.push({
       id: typeof item?.id === 'string' ? item.id.slice(0, 32) : `race-p-${i + 1}`,
       plain,

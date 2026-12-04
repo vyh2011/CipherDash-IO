@@ -79,7 +79,7 @@ export function renderLeaderboardView(
         <div style="min-width:0;">
           <h2 class="leaderboard-title">${compact ? 'Top Local Times' : 'Speedrun Leaderboard'}</h2>
           <p class="leaderboard-subtitle ${compact ? 'desktop-only' : ''}">
-            5 balanced phrases · 2–4 words each · Full A–Z coverage
+            5 balanced phrases · 80 letters total · Full A–Z coverage
           </p>
         </div>
         <div class="leaderboard-actions">
